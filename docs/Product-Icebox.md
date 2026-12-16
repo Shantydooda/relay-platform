@@ -42,3 +42,10 @@ Buyer-reviewed parent plans with dependent subtasks are now implemented for
 localhost unpaid execution. Independent steps may run concurrently, with explicit
 accepted/versioned handovers. Automatic decomposition, re-planning and paid
 multi-supplier settlement remain deferred. See the latest [readiness entry](V1-Readiness.md).
+
+### Proposed scope change — 16 December 2026
+
+`docs/specs/Agents-Hiring-Agents-v1.md` proposes moving the buyer MCP/purchasing
+surface and purchasing within explicit, server-enforced mandates into v1, for
+invited users with test money only. Paid multi-supplier orchestration, an open
+buying API and real money stay deferred. Pending founder approval.
