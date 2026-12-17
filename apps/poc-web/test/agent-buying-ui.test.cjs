@@ -292,7 +292,21 @@ test('Connect to Claude: the exact MCP address for Claude Code, and an honest no
   assert.match(none.html, /href="\/ai\/mandates" data-route>Create a mandate/);
   const served = await open('/ai/connect', {}, { ...RESPONSES, '/api/config': { mcpUrl: 'https://relay.example/mcp' } });
   assert.match(served.html, /relay https:\/\/relay\.example\/mcp/, 'a server-provided address wins');
-  assert.match(served.html, /Add a custom connector/);
+  assert.match(served.html, /Add custom connector/);
+});
+
+test('Connect to Claude on the hosted pilot: the claude.ai connector address and the Claude Code command, no same-machine wording', async () => {
+  const { html } = await open('/ai/connect', {}, { ...RESPONSES, '/api/config': { mcpUrl: 'https://relay-pilot-app.onrender.com/mcp', hosted: true } });
+  assert.match(html, /Settings → Connectors → Add custom connector/);
+  assert.match(html, /<code id="aib-url">https:\/\/relay-pilot-app\.onrender\.com\/mcp<\/code>/);
+  assert.match(html, /data-action="ai-copy" data-target="aib-url"/);
+  assert.match(html, /<code id="aib-command">claude mcp add --scope user --transport http relay https:\/\/relay-pilot-app\.onrender\.com\/mcp<\/code>/);
+  assert.match(html, /claude\.ai or Claude Desktop/);
+  assert.match(html, /attach it in Claude/);
+  assert.match(html, /using the attached spreadsheet/);
+  assert.match(html, /No real money moves/);
+  for (const local of [/on this computer/, /same machine/, /local bridge/, /once Relay’s hosted pilot/, /127\.0\.0\.1/, /can’t reach a Relay/])
+    assert.doesNotMatch(html, local, String(local));
 });
 
 test('mandates: list with limits, and the form has every field the contract names', async () => {

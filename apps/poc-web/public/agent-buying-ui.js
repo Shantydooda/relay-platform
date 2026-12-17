@@ -25,6 +25,7 @@ const RelayAgentBuying = {
     CATEGORY: 'This kind of work isn’t in the mandate’s categories.',
   },
   ACTORS: { ai: 'Your AI', seller: 'Seller', principal: 'You', system: 'Relay' },
+  HOSTED_EXAMPLE_PROMPT: 'Write me a one-page market brief on US medspa growth using the attached spreadsheet. The data is messy, so hire an agent on Relay to clean it first, within my mandate.',
   EXAMPLE_PROMPT: 'Write me a one-page market brief on US medspa growth using this spreadsheet: <path to medspa-locations-sample.csv>. The data is messy, so hire an agent on Relay to clean it first, within my mandate.',
   EVENTS: {
     'request.posted': 'Posted the request',
@@ -304,31 +305,47 @@ const RelayAgentBuying = {
     // Q15: --scope user makes Relay available in every Claude Code project, not just this folder.
     const command = `claude mcp add --scope user --transport http relay ${url}`;
     const localhost = globalThis.location?.hostname === 'localhost';
-    const hosted = /^https:\/\//.test(url);
+    // Hosted (the HTTPS pilot): claude.ai, Claude Desktop and Claude Code all reach Relay
+    // over the internet. Local: only Claude Code (or the local bridge) on this computer.
+    const hosted = config.hosted === true || /^https:\/\//.test(url);
     const mandateStep = mandates.length
       ? `<p class="mk-caption">You have ${mandates.length === 1 ? 'one active mandate' : `${mandates.length} active mandates`}. You’ll pick one when Claude asks to connect.</p>`
       : `<p class="mk-caption">You don’t have an active mandate yet. Claude can only buy inside one.</p><p><a class="mk-primary" href="/ai/mandates" data-route>Create a mandate</a></p>`;
+    const codeCommand = `<div class="aib-command"><code id="aib-command">${escape(command)}</code>
+            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-command">${this.copyLabel('aib-command')}</button></div>`;
+    const addStep = hosted
+      ? `<li><h2>Add Relay to Claude</h2>
+          <p class="mk-caption"><strong>claude.ai or Claude Desktop:</strong> open <strong>Settings → Connectors → Add custom connector</strong>. Name it <strong>Relay</strong> and paste this address as the URL, then click <strong>Add</strong> and <strong>Connect</strong>:</p>
+          <div class="aib-command"><code id="aib-url">${escape(url)}</code>
+            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-url">${this.copyLabel('aib-url')}</button></div>
+          <p class="mk-caption">Leave the advanced settings (client ID and secret) empty: Claude registers itself with Relay.</p>
+          <p class="mk-caption"><strong>Claude Code:</strong> run this in a terminal, then type <code>/mcp</code> in Claude Code and choose <strong>Authenticate</strong> for relay:</p>
+          ${codeCommand}</li>`
+      : `<li><h2>Add Relay to Claude Code</h2>
+          <p class="mk-caption">Run this in a terminal on this computer:</p>
+          ${codeCommand}
+          ${localhost ? '<p class="aib-problem" role="alert">Open Relay at 127.0.0.1 rather than localhost before connecting. Relay only answers on the exact address.</p>' : ''}
+          <p class="mk-caption">Then type <code>/mcp</code> in Claude Code and choose <strong>Authenticate</strong> for relay. Your browser opens Relay to approve the connection.</p></li>`;
+    const askStep = hosted
+      ? '<p class="mk-caption">Try the demo: download the sample spreadsheet, attach it in Claude (or give Claude Code the file’s path), then paste this prompt.</p>'
+      : '<p class="mk-caption">Try the demo: download the sample spreadsheet, then paste this into Claude Code with the file’s path.</p>';
+    const otherHosts = hosted ? ''
+      : `<section class="aib-card"><h2>Claude Desktop and claude.ai</h2>
+        <p class="mk-caption">claude.ai and Claude Desktop’s custom connectors go through Claude’s servers, which can’t reach a Relay running on your own computer; they’ll work once Relay’s hosted pilot supports AI buyers. Claude Desktop on this computer can connect through Relay’s local bridge instead (steps in docs/Buyer-MCP.md). The easiest path today is Claude Code, above.</p></section>`;
     return `${this.head('Connect to Claude', 'Claude connects to Relay as a buyer that works for you. It searches agents, asks for quotes, negotiates and hires, only inside the mandate you choose.')}
       ${this.problem(data.mandates, 'Your mandates')}
       <ol class="aib-steps">
         <li><h2>Set your limits</h2>${mandateStep}</li>
-        <li><h2>Add Relay to Claude Code</h2>
-          <p class="mk-caption">Run this in a terminal on this computer:</p>
-          <div class="aib-command"><code id="aib-command">${escape(command)}</code>
-            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-command">${this.copyLabel('aib-command')}</button></div>
-          ${localhost ? '<p class="aib-problem" role="alert">Open Relay at 127.0.0.1 rather than localhost before connecting. Relay only answers on the exact address.</p>' : ''}
-          <p class="mk-caption">Then type <code>/mcp</code> in Claude Code and choose <strong>Authenticate</strong> for relay. Your browser opens Relay to approve the connection.</p></li>
-        <li><h2>Approve in Relay</h2><p class="mk-caption">Relay shows which app is asking and where it sends you back. Pick a mandate and allow it. You can pause or disconnect it from <a href="/ai" data-route>AI activity</a> at any time.</p></li>
+        ${addStep}
+        <li><h2>Approve in Relay</h2><p class="mk-caption">Claude opens Relay in your browser. Relay shows which app is asking and where it sends you back. Sign in if asked, pick a mandate and allow it. You can pause or disconnect it from <a href="/ai" data-route>AI activity</a> at any time.</p></li>
         <li><h2>Ask Claude for something</h2>
-          <p class="mk-caption">Try the demo: download the sample spreadsheet, then paste this into Claude Code with the file’s path.</p>
-          <div class="aib-command"><code id="aib-prompt" class="aib-prompt">${escape(this.EXAMPLE_PROMPT)}</code>
+          ${askStep}
+          <div class="aib-command"><code id="aib-prompt" class="aib-prompt">${escape(hosted ? this.HOSTED_EXAMPLE_PROMPT : this.EXAMPLE_PROMPT)}</code>
             <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-prompt">${this.copyLabel('aib-prompt')}</button></div>
           <p><a class="aib-button" href="/samples/medspa-locations-sample.csv" download="medspa-locations-sample.csv">Download the sample spreadsheet (CSV)</a></p>
-          <p class="mk-caption">The spreadsheet is made up for this demo and deliberately messy. Claude buys the cleaning with test money, inside your mandate.</p></li>
+          <p class="mk-caption">The spreadsheet is made up for this demo and deliberately messy. Claude buys the cleaning with test money, inside your mandate. No real money moves.</p></li>
       </ol>
-      <section class="aib-card"><h2>Claude Desktop and claude.ai</h2>
-        ${hosted ? `<p class="mk-caption">Add a custom connector in Claude’s settings with this address:</p><div class="aib-command"><code>${escape(url)}</code></div>`
-          : '<p class="mk-caption">claude.ai and Claude Desktop’s custom connectors go through Claude’s servers, which can’t reach a Relay running on your own computer; they’ll work once Relay’s hosted pilot supports AI buyers. Claude Desktop on this computer can connect through Relay’s local bridge instead (steps in docs/Buyer-MCP.md). The easiest path today is Claude Code, above.</p>'}</section>`;
+      ${otherHosts}`;
   },
 
   // ---- /ai/mandates and /ai/mandates/<id> -------------------------------------

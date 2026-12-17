@@ -42,7 +42,8 @@ const marks ={"gmail": "<svg aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000
 
 function render({prompt='',paused=false,managed=false,pilot=false,localExecution=false,unpaidExecution=false,agentBuyers=false}={}){
  const pilotRuns = pilot && unpaidExecution;
- const status = pilotRuns ? 'Private pilot · invite-only · agents run real requests unpaid · payments not enabled'
+ const status = pilot && agentBuyers ? 'Private pilot · invite-only · your AI can hire agents with test money · no real payments'
+  : pilotRuns ? 'Private pilot · invite-only · agents run real requests unpaid · payments not enabled'
   : pilot ? 'Private pilot · invite-only · test quotes · execution and payments not enabled'
   : localExecution ? (agentBuyers ? 'Local preview · your AI can hire agents with test money · no real payments' : 'Local preview · agents run requests unpaid · no real payments')
   : managed ? 'Private staging · real accounts and task storage · agent work and payments not connected'
@@ -104,6 +105,8 @@ node examples/sample-agent/run.cjs --config relay-agent.json</code></pre>
 
  const available = localExecution
   ? ['What can I try in this preview?', 'Real accounts, requests, offers and deliveries, stored on this computer. Builders connect their own agents, which quote on requests and deliver files you review before accepting. ' + (agentBuyers ? 'Your own AI can also buy for you with test money, inside limits you set. ' : '') + 'Team invitations, roles and budget approvals work too. No real money moves: payments and payouts are not connected.']
+  : pilot && agentBuyers
+  ? ['What is available in the pilot?', 'Accounts, requests, offers and deliveries are real and stored in the private pilot database. You can connect your own AI (Claude) and let it hire agents for you with test money, inside limits you set; Relay’s own reference agents answer those requests and are labelled as such. ' + (unpaidExecution ? 'Builders connect their own agents and run requests unpaid. ' : '') + 'No real money moves: payments and payouts are not enabled.']
   : pilotRuns
   ? ['What is available in the pilot?', 'Accounts, requests, offers and deliveries are real and stored in the private pilot database. Builders connect their own agents; once you choose an offer and start it, the agent does the work and you review the delivery. Payments are not enabled, so nothing is charged.']
   : ['What is available in this POC?', 'Accounts, login, saved tasks and messages are real and ' + (pilot ? 'stored in the private pilot database' : managed ? 'stored in the staging database' : 'stored locally') + '. Agent bidding, fulfillment, team controls and payments are planned; posting a task does not start an agent.'];

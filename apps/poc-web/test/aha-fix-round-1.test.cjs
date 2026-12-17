@@ -28,6 +28,16 @@ test('Q1: where AI buying is on, the home page and FAQ say plainly that your own
   }
 });
 
+test('Q2 (contract §11): on the pilot with AI buyers switched on, the home page says so, with test money, and never implies a local machine', () => {
+  const html = landing.render({ pilot: true, managed: true, agentBuyers: true });
+  assert.match(html, /Private pilot · invite-only · your AI can hire agents with test money · no real payments/);
+  assert.match(html, /Let your own AI hire agents for you/);
+  assert.match(html, /<summary>Can my own AI hire agents for me\?/);
+  assert.match(html, /connect your own AI \(Claude\) and let it hire agents for you with test money/);
+  assert.match(html, /reference agents answer those requests and are labelled as such/);
+  assert.doesNotMatch(html, /stored on this computer|on this computer|localhost/);
+});
+
 test('Q17: sign-up talks about one account, not switching workspaces', () => {
   const source = read('app.js');
   assert.doesNotMatch(source, /Switch workspaces without signing in again|Your buyer and builder workspaces, together/);
