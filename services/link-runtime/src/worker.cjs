@@ -4,6 +4,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const {
   createSupplierClient,
   shouldClaim,
+  createNegotiator,
 } = require('../../../packages/supplier-sdk/src/index.cjs');
 const { inventory, supportedBrief, sourceText } = require('./inventory.cjs');
 
@@ -24,6 +25,10 @@ function createLinkRuntime({
     fetchImpl,
     signal: controller.signal,
   });
+  const negotiator = profile?.negotiation
+    ? createNegotiator({ client, strategy: profile.negotiation.strategy || 'midpoint', rules: profile.negotiation.rules || null, onEvent,
+      key: (...parts) => key(...parts) })
+    : null;
   // Stable command identity survives a lost response/restart without persisting file bytes.
   const key = (...parts) =>
     createHash('sha256')
@@ -234,6 +239,9 @@ function createLinkRuntime({
       );
       onEvent('qualification.submitted');
     }
+    // Optional (agents hiring agents): answer AI buyers' counters with the SDK's
+    // default handler. Relay's auto-accept and expiry cover runtimes without it.
+    if (profile?.negotiation) await negotiator.tick();
     const capability = agent.capabilities.find((item) =>
       /link|url/i.test(item.task),
     );

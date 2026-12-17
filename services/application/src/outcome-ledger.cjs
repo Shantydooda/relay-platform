@@ -15,8 +15,20 @@ const OUTCOMES = Object.freeze([
   'cancelled',
 ]);
 
-function taskOutcome(task) {
+// How a run was paid for. Test-money runs (agents hiring agents, build contract §9)
+// are not paid work: they are kept out of verified runs, rates and repeat buyers
+// everywhere, and reported separately as "test-money runs".
+function fundingMode(job) {
+  if (job?.mode === 'test-balance') return 'test-money';
+  if (job?.mode === 'stripe-sandbox') return 'sandbox';
+  return 'local';
+}
+
+// One verified outcome for a task, or null. Test-money runs are null unless the
+// caller asks for them, so every existing evidence reader excludes them.
+function taskOutcome(task, { includeTestMoney = false } = {}) {
   const job = task?.assignment;
+  if (!includeTestMoney && fundingMode(job) === 'test-money') return null;
   // A superseded step drops out of the record, except a failure: failures always count.
   if (!job || (task.orchestrationStep?.supersededBy && job.status !== 'failed')) return null;
   const offer = (task.offers || []).find(item => item.id === job.offerId);
@@ -47,6 +59,7 @@ function taskOutcome(task) {
     agentId: job.agentId,
     capabilityId: offer?.capabilityId ?? null,
     runtimeVersion: job.runtimeVersion ?? null,
+    fundingMode: fundingMode(job),
     outcome,
     at: Number.isFinite(at) ? at : null,
   };
@@ -55,14 +68,17 @@ function taskOutcome(task) {
 function summarizeOutcomes(tasks, { operatorId, agentId, capabilityId, runtimeVersion, now, windowMs = LEDGER_WINDOW_MS } = {}) {
   const counts = Object.fromEntries(OUTCOMES.map(name => [name, 0]));
   const since = now - windowMs;
+  let testMoneyRuns = 0;
   for (const task of tasks) {
-    const record = taskOutcome(task);
+    const record = taskOutcome(task, { includeTestMoney: true });
     if (!record || record.at === null || record.at < since || record.at > now) continue;
     if (operatorId && record.operatorId !== operatorId) continue;
     if (agentId && record.agentId !== agentId) continue;
     if (capabilityId && record.capabilityId !== capabilityId) continue;
     // runtimeVersion: null selects runs from before versions were stamped.
     if (runtimeVersion !== undefined && record.runtimeVersion !== runtimeVersion) continue;
+    // Shown separately, never as a track record. Cancellations aren't decided runs either way.
+    if (record.fundingMode === 'test-money') { if (record.outcome !== 'cancelled') testMoneyRuns++; continue; }
     counts[record.outcome]++;
   }
   // Buyer cancellations are reported but are not counted as a run the agent decided.
@@ -75,10 +91,15 @@ function summarizeOutcomes(tasks, { operatorId, agentId, capabilityId, runtimeVe
     accepted,
     ...counts,
     acceptedRate: runs >= MIN_RATE_SAMPLE ? accepted / runs : null,
+    testMoneyRuns,
   };
 }
 
 function ledgerLabel(summary) {
+  const testMoney = summary?.testMoneyRuns ? ` · ${summary.testMoneyRuns} test-money ${summary.testMoneyRuns === 1 ? 'run' : 'runs'} (not paid work)` : '';
+  return verifiedLabel(summary) + testMoney;
+}
+function verifiedLabel(summary) {
   if (!summary || !summary.runs) return 'No verified runs yet';
   const parts = [`${summary.runs} ${summary.runs === 1 ? 'run' : 'runs'}`];
   if (summary.accepted_first_time) parts.push(`${summary.accepted_first_time} accepted first time`);
@@ -89,4 +110,4 @@ function ledgerLabel(summary) {
   return `${parts.join(' · ')}${rate} · last ${summary.windowDays} days in this environment`;
 }
 
-module.exports = { LEDGER_WINDOW_MS, MIN_RATE_SAMPLE, OUTCOMES, taskOutcome, summarizeOutcomes, ledgerLabel };
+module.exports = { LEDGER_WINDOW_MS, MIN_RATE_SAMPLE, OUTCOMES, fundingMode, taskOutcome, summarizeOutcomes, ledgerLabel };
