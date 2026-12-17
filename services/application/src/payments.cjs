@@ -8,6 +8,11 @@ const { saveTask } = require('./supplier-feed.cjs');
 const { createPaymentJobs, indexPayment, indexOperator } = require('./payment-jobs.cjs');
 const TERMINAL = new Set(['expired', 'refunded']);
 function assertUnfunded(task) {
+  // AHA-V1:test-balance-funded (WS1). Test money held for a hire funds that agreement.
+  // TASK_ASSIGNED, the code Relay already uses when authorized work can't change.
+  if (task.assignment?.mode === 'test-balance' && task.assignment.holdStatus === 'held') {
+    fail(409, 'TASK_ASSIGNED', 'Test money is held for this agreement. It can’t change until the work is accepted, cancelled or ends.');
+  }
   if (task.settlement && !TERMINAL.has(task.settlement.status)) {
     fail(409, 'FUNDING_LOCKED', 'Resolve the existing sandbox funding before changing this agreement.');
   }

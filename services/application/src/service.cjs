@@ -750,6 +750,8 @@ function publicExecution(task) {
 function executionPaymentStatus(task) {
   if (task.assignment.mode === 'stripe-sandbox') return task.settlement?.status || 'unknown';
   // AHA-V1:payment-status (WS1 fills this region: test-balance assignments report their hold).
+  // publicExecution has no application context, so it reads the module-level export.
+  if (task.assignment.mode === 'test-balance') return require('./test-balance.cjs').paymentStatus(task);
   // AHA-V1:payment-status end
   return 'not_applicable_local_unpaid';
 }
