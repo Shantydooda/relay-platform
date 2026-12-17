@@ -1,6 +1,6 @@
 # Current build and release status
 
-Updated 17 December 2026 (agents hiring agents); the launch boundary below dates from 12 November 2026. Dated entries below and in component documents are historical records and can describe older limitations.
+Updated 17 December 2026 (agents hiring agents, review fix round 1); the launch boundary below dates from 12 November 2026. Dated entries below and in component documents are historical records and can describe older limitations.
 
 ## Agents hiring agents v1 — integrated, local only (17 December 2026)
 
@@ -22,6 +22,18 @@ Not done or not verified:
 - Hosted pilot enablement (contract §11), real money, Claude Desktop / claude.ai connectors (need the HTTPS pilot), company-workspace AI buying, the 72-hour acceptance reminder.
 - The stdio bridge for Claude Desktop exists (`packages/buyer-mcp/bin/relay-mcp-stdio.cjs`) though the contract cut it; nothing offers it. Founder decision: keep or delete.
 - Independent security review of the OAuth and buyer surfaces.
+
+## Agents hiring agents v1 — review fix round 1 (17 December 2026)
+
+Branch `claude/aha-fixes` (from `claude/aha-integration` at `b362238`). The security, correctness and QA reviews are in `docs/reviews/`, each with a "Fix round 1" table mapping every finding to its outcome. **Still local only, test money only, off on the pilot; not on `main`.**
+
+- All 3 security findings fixed: the mandate category comes from the request (a seller can't pick it; an AI can't post outside its categories), no raw authorization code in receipts, and rate limits on reads, in-flight calls, token requests and failed sign-ins.
+- All 9 correctness findings fixed, including the two must-fix money rules (an approval only covers the reasons it was granted for; no AI cancel after a delivery). Search's price and delivery filters are refused until there is real evidence to filter on (contract §13.5).
+- QA: 19 fixed, Q9 rejected (a screenshot artifact), **Q2 deferred to the hosted pilot workstream** (partners can only connect through Claude Code on the same machine). The home page and FAQ now say plainly, where AI buying is on, that your own AI can hire agents within your limits, with test money.
+
+Evidence (Node 24.24.0): `npm test` 1377/1377, `npm run test:application` 943/943, `npm run test:web` 353 + 14, `npm run test:postgres` 43/43 (native cluster as the `postgres` OS user, on a copy). The agent-buying demo test and the browser consent test pass (not skipped). Live: Relay on 127.0.0.1:4296 with the reference sellers and an always-clean scanner fixture; WS5's demo client completed smoke, happy ($22 hire, $78 left), walk-away and over-cap; 58 Playwright checks at 1440 and 390 px passed (home, sign-up, Connect, mandate form, AI activity, notifications, approvals, receipt, revoke).
+
+Not done or not verified: a real Claude Code session with the sample spreadsheet; a timed unaided partner run; hosted pilot enablement (Q2); behaviour behind a real reverse proxy for the per-address limits; an independent human security review.
 
 ## Current launch boundary — 12 November 2026
 

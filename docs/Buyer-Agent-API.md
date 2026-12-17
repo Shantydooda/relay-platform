@@ -82,11 +82,11 @@ An AI reaches only the requests it posted under its own mandate and connection; 
 
 ### Errors
 
-`{ error: { code, message, requestId, nextStep? } }`. Codes an AI must act on carry `nextStep`: `APPROVAL_REQUIRED`, `APPROVAL_DECLINED`, `INSUFFICIENT_BALANCE`, `MANDATE_PAUSED`, `MANDATE_REVOKED`, `MANDATE_EXPIRED`, `PRINCIPAL_MUST_ACCEPT`, `PRINCIPAL_MUST_DECIDE`, `ROUNDS_EXHAUSTED`, `NOT_YOUR_TURN`, `NEGOTIATION_OPEN`, `RATE_LIMITED` (plus `retryAfterSeconds` and `Retry-After`), `INVALID_CATEGORY`, `INVALID_REQUEST_KEY`, `OFFER_UNAVAILABLE`, `OFFER_EXPIRED`, `TASK_ASSIGNED`, `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`.
+`{ error: { code, message, requestId, nextStep? } }`. Codes an AI must act on carry `nextStep`: `APPROVAL_REQUIRED`, `APPROVAL_DECLINED`, `INSUFFICIENT_BALANCE`, `MANDATE_PAUSED`, `MANDATE_REVOKED`, `MANDATE_EXPIRED`, `PRINCIPAL_MUST_ACCEPT`, `PRINCIPAL_MUST_DECIDE`, `ROUNDS_EXHAUSTED`, `NOT_YOUR_TURN`, `NEGOTIATION_OPEN`, `RATE_LIMITED` (plus `retryAfterSeconds` and `Retry-After`), `INVALID_CATEGORY`, `INVALID_REQUEST_KEY`, `OFFER_UNAVAILABLE`, `OFFER_EXPIRED`, `TASK_ASSIGNED`, `VERSION_CONFLICT`, `IDEMPOTENCY_CONFLICT`, `NOT_FOUND`, `CATEGORY_OUTSIDE_MANDATE` (request_quotes in a category the mandate doesn't cover) and `FILTER_UNAVAILABLE` (search price/delivery filters, not available yet).
 
 ### Rate limits
 
-Per connection, in memory, per process: searches 30/min, `request_quotes` 10/min, counters 20/min, every other write 30/min. Reads other than search are not limited. Limits apply to `/v1/buyer` and `/mcp` alike, because both call `buyerOperations`.
+Per connection, in memory, per process: searches 30/min, `request_quotes` 10/min, counters 20/min, every other write 30/min, every other read 120/min, and at most 4 calls in flight at once (fix round 1, AHA-SEC-3). Per client address: `/oauth/token` 30/min, and 30 failed bearer authentications a minute across `/mcp` and `/v1/buyer` (after that the address gets 429 before its token is read). Limits apply to `/v1/buyer` and `/mcp` alike, because both call `buyerOperations`.
 
 ### What the AI sees (the buyer-AI projection)
 

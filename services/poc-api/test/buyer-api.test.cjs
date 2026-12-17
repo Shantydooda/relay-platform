@@ -350,6 +350,11 @@ test('AHA-SEC-3: reads are limited per connection, and each connection has at mo
   assert.equal((await slowOps.get_delivery(caller, { taskId: slow.ids.task })).taskId, slow.ids.task, 'slots are released');
 });
 
+test('Q13: a next step is only the action, never the error message again', () => {
+  assert.equal(NEXT_STEPS.MANDATE_REVOKED, 'Ask your person to connect you to a new mandate in Relay.');
+  for (const [code, step] of Object.entries(NEXT_STEPS)) assert.doesNotMatch(step, /^Your person (revoked|paused)/, code);
+});
+
 test('C4: search refuses price and delivery filters instead of silently ignoring them', async () => {
   const store = fakeStore();
   const { principal } = principalFor(store);

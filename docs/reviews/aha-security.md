@@ -97,3 +97,15 @@ Each item below was read in code, and the ones marked † were also exercised ag
 - The Postgres/pglite suites, including the mandate and test-balance race tests. Locking was reviewed only on SQLite and by reading the code.
 - Behaviour behind a real reverse proxy (`trustProxy` and `X-Forwarded-For` handling for the registration limiter).
 - Live Claude hosted-connector behaviour against the hosted callback URLs.
+
+## Fix round 1 (17 Dec 2026, branch `claude/aha-fixes`)
+
+Each finding was re-checked against the code, fixed with a regression test, and re-run on SQLite and PGlite. Server fixes are in commit `2bfd637`; the follow-up docs are in the fix-round docs commit.
+
+| id | outcome | what changed | regression tests |
+| --- | --- | --- | --- |
+| AHA-SEC-1 | **FIXED** (`2bfd637`) | The category check uses the **request's** field (`mandate.cjs#requestField`; `evaluateHire` takes the task). On an AI request, `quote()` refuses a capability outside the request's field (`409 CAPABILITY_MISMATCH`). An AI can only post in its mandate's fields (`403 CATEGORY_OUTSIDE_MANDATE`, with a next step); "other" can't be posted by an AI | `mandates.test.cjs` "the hire category comes from the request and the quoted capability…" (the reviewer's two-capability seller repro, plus a forged offer); `packages/domain/test/mandate.test.cjs` "evaluateHire with the task"; live: the AI's `request_quotes` for outreach was refused |
+| AHA-SEC-2 | **FIXED** (`2bfd637`) | The consent command's stored result holds ids only; the code is minted after it and stored only as a hash. A retried consent gets a fresh code (the unused earlier one becomes `superseded` and is refused without revoking anything); once redeemed, a replay answers `409 CONSENT_COMPLETED` | `agent-connections.test.cjs` "consent replays under the same key…": scans the stored receipt for the code, exchanges the superseded code (refused, connection still active), then replays after redemption (409, token still works) |
+| AHA-SEC-3 | **FIXED** (`2bfd637`) | A `read` class (120/min per connection) for every read; at most 4 calls in flight per connection; per address, `/oauth/token` 30/min and 30 failed bearer authentications/min across `/mcp` and `/v1/buyer` (then 429 before the token is read) | `buyer-api.test.cjs` "reads are limited… four calls in flight" and "HTTP: failed bearer sign-ins and token requests are limited per client address" |
+
+Still not verified here: behaviour behind a real reverse proxy (`trustProxy`), and an independent human review (this is self-review).

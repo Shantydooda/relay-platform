@@ -953,6 +953,27 @@ Recorded at integration (branch `claude/aha-integration`, WS1 → WS2 → WS3 �
 | Integration step 3 (demo test) | `services/poc-api/test/agent-buying-demo.test.cjs` + `helpers/agent-buying-flow.cjs` (port 4273), MCP only on the buyer side, reference sellers in-process. The walk-away path ends with Cleaner A countering $22 then declining, and the third identical counter refused `NEGOTIATION_DECLINED` (WS3's handler declines when it can't move; §10 allows "or a seller decline earlier") | A seller that kept countering would show `ROUNDS_EXHAUSTED` instead; that path is covered in `negotiation.test.cjs` |
 | Integration steps 5 and 5a (a real Claude Code run with the real spreadsheet; a timed cold run by someone who didn't build it) | **Not done.** The scheduled integration run has no Claude Code login and no second person | Still required before the PR into `main` |
 
+### 13.5 Review fix round 1 (17 Dec 2026)
+
+Branch `claude/aha-fixes`, fixing `docs/reviews/aha-security.md`, `aha-correctness.md` and `aha-qa.md` (lead PM's priorities). Contract-level choices made here:
+
+| Point | Decision | Reason |
+| --- | --- | --- |
+| AHA-SEC-1: which field a hire is checked against | The **request's** field (`mandate.cjs#requestField`). `evaluateHire` takes the task as a fifth argument and also flags `CATEGORY` when the quoted capability's field differs. `quote()` refuses `CAPABILITY_MISMATCH` on an AI request when the capability isn't in the request's field, and `createTask` refuses `CATEGORY_OUTSIDE_MANDATE` when an AI posts outside its mandate's fields (so "other" requests can't be posted by an AI at all). This changes D14's "hireField is the only place" | A seller must not choose the category check |
+| C1: what an approval covers | Every reason the hire breaks now must be among the approved reasons; with `MANDATE_REMAINING`, the remaining amount when the person decided (`remainingAtDecisionMinor`) must not have shrunk. An approved approval that no longer covers is stored `stale` and a new one is requested | Spec Goal 2: mandate breaches 0 |
+| C2: AI cancel | Refused once anything was delivered on the hire, even after a revision request | E4 |
+| C3: negotiation and selection | Selecting an offer (an `accept_offer` waiting on approval) doesn't close negotiations on other offers; `accept_offer` re-selects | The demo path: ask approval on one, haggle on another |
+| C4: `maxPriceMinor` / `maxDeliveryMinutes` | Refused with `FILTER_UNAVAILABLE` and removed from the MCP tool schema, until Relay has verified typical prices and delivery times (test money never counts). P0-5's price/delivery filter is therefore **not met**; to record with the founder | Don't accept a filter that does nothing |
+| C5 | `receipt.approvals` carries each approval's status now; `get_job` and the D11 key use it | Stale/expired write no event |
+| C8: a person's own hire on their AI's request | Filed under `principal:<uid>` (not the mandate), `hiredBy: 'principal'`, shown on the receipt as "Hired by: You, outside the mandate" | §3.2: the mandate doesn't apply to the person |
+| AHA-SEC-2 | The consent receipt holds ids only; the code is minted after the command. A retried consent gets a fresh code and supersedes the unused earlier one; after redemption a replay is `409 CONSENT_COMPLETED` (never a code-replay revocation) | No raw secret at rest |
+| AHA-SEC-3 | Per connection: reads 120/min, 4 in flight. Per address: `/oauth/token` 30/min, failed bearer auth 30/min. In memory, per process (§12) | Bounded load from a looping AI or a stolen token |
+| Q3 | Receipt shows "left in mandate after this job" (from a per-mandate hold sequence `mandateSeq`, counted under the mandate lock) and "left now" | Spec step 6: $78 left |
+| Q7 | New mandates default to "My AI may accept them" | Spec step 2 |
+| Q11 | On a request an AI posted, routine steps (offer received, offer selected, work queued/started) don't notify the person; approvals, deliveries and problems still do | Noise |
+| Q18 / stdio bridge | The bridge's client name is "Relay local bridge for Claude Desktop", and the Connect page says Desktop can connect locally through it. Keep-or-delete is **still a founder decision** | One consistent story |
+| Q2: partners outside Claude Code on the same machine | **Deferred to the hosted pilot workstream** (§11) | Lead PM decision |
+
 ## 14. Engineering review decisions (revision 2)
 
 Every blocking and important point from the review is fixed in the body above. Where it lives:

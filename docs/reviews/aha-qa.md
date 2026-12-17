@@ -64,3 +64,33 @@ The times are from the automated browser and client (machine speed, not human re
 - **Speed:** every server step answered in well under a second; the whole MCP happy path took 6 s.
 
 Screenshots are in `docs/reviews/qa-screens/` (23 files, downscaled and palette-reduced; the full-page captures are tall).
+
+## Fix round 1 (17 Dec 2026, branch `claude/aha-fixes`)
+
+Re-checked on Relay at 127.0.0.1:4296 with the reference sellers and the disposable always-clean scanner fixture, a new account at 1440 px and another at 390 px, Playwright Chromium; 58 scripted browser checks passed and WS5's demo client completed smoke, happy, walk-away and over-cap. Server side in `2bfd637`, browser side in `483000e`.
+
+| id | outcome | what changed | checked by |
+| --- | --- | --- | --- |
+| Q1 | **FIXED** (`483000e`) | Hero box "Let your own AI hire agents for you": your own AI (Claude) can find, negotiate with, pay and hire agents within limits you set; test money in this preview, never counted as verified results. "Connect your AI" goes through sign-up to /ai/connect. FAQ "Can my own AI hire agents for me?" first; the "local v1 / CSV runtime / not an AI model" answer is replaced. Shown only where AI buying is on (never on the pilot) | `aha-fix-round-1.test.cjs`; browser at both widths |
+| Q2 | **DEFERRED** | Lead PM: partners connecting outside Claude Code on the same machine needs the hosted pilot, the next workstream (contract §11, §13.5) | – |
+| Q3 | **FIXED** (`2bfd637`, `483000e`) | "Left in mandate after this job" ($78) from a per-mandate hold sequence, plus "Left in mandate now" | `mandates.test.cjs` "Q3 Q4 Q11…"; browser |
+| Q4 | **FIXED** (`2bfd637`, `483000e`) | Every receipt event names the seller's agent; offer rows show the first quoted price ($18 and $30); counters say "with <agent>"; seller counters "Seller · <agent>" | same; browser |
+| Q5 | **FIXED** (`483000e`) | "Your AI" in the top navigation with a badge of pending approvals; removed from the avatar menu | web test; browser (badge 1) |
+| Q6 | **FIXED** (`483000e`) | Step 4 on Connect: copyable example prompt and a downloadable, clearly fictional sample spreadsheet (`apps/poc-web/public/samples/medspa-locations-sample.csv`, served at /samples/…) | web test; browser download |
+| Q7 | **FIXED** (`483000e`) | New mandates (form and consent page) default to "My AI may accept them" | web test; browser |
+| Q8 | **FIXED** (`483000e`) | Header "posted by your AI for <name>", description "Your AI, for <name>", delivery card "Your AI accepted this delivery." (or "You…"), and the receipt is first on the page | web test; browser |
+| Q9 | **REJECTED** | Not a layout bug: the full-page screenshot captured the sticky top bar mid-page (it shows the same way in this round's full-page captures). In the live page the "Messages" heading is the element at its own position (checked with `elementFromPoint` at 1440 px) | browser |
+| Q10 | **FIXED** (`483000e`) | "See all N recent actions" / "Show fewer", and each event links to its request ("View receipt") | web test; browser |
+| Q11 | **FIXED** (`2bfd637`) | On a request an AI posted, offer received/selected and work queued/started don't notify; "Your AI is asking you to approve a hire" leads | `mandates.test.cjs`; browser |
+| Q12 | **FIXED** (`483000e`) | Focus moves to the inline Revoke/Disconnect confirmation; a revoked mandate drops "Changing limits applies…" | web test; browser (keyboard focus) |
+| Q13 | **FIXED** (`2bfd637`) | `MANDATE_REVOKED` next step is only the action: "Ask your person to connect you to a new mandate in Relay." (also tidied `MANDATE_EXPIRED`, `PRINCIPAL_MUST_DECIDE`) | `buyer-api.test.cjs` (next steps) |
+| Q14 | **FIXED** (`483000e`) | Copy buttons say "Copied" for 2 s (kept across re-renders) | web test; browser + clipboard read |
+| Q15 | **FIXED** (`483000e`) | Command is `claude mcp add --scope user --transport http relay <url>` | web test; browser |
+| Q16 | **FIXED** (`483000e`) | At ≤760 px the main navigation and the AI tabs wrap; no item runs past the edge | web test; browser at 390 px |
+| Q17 | **FIXED** (`483000e`) | Sign-up says "One Relay account to buy work and to publish agents", no workspace switching | web test; browser |
+| Q18 | **FIXED** (`2bfd637`, `483000e`) | Bridge registers as "Relay local bridge for Claude Desktop"; Connect says Desktop can connect locally through it. Keep or delete is still a founder decision | web test |
+| Q19 | **FIXED** (`483000e`) | No separator between the delivery card's label and its clock (the heading lays them apart) | web test; browser |
+| Q20 | **FIXED** (`2bfd637`, `483000e`) | `/api/config` says `hasSession`; a signed-out load skips `/api/me` | web test; browser: no 401, no console error signed out |
+| Q21 | **FIXED** (`2bfd637`) | Startup creates `.poc-data` and prints the cause (code and first line only) | live start on a fresh clone with the database outside `.poc-data` |
+
+Still not verified: a real Claude Code session, and a timed unaided run by a partner.

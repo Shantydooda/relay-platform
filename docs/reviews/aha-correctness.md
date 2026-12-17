@@ -111,3 +111,21 @@ The builder-private funnels (`fair-exposure#funnel`, `acquisition.cjs`) still co
 - A real Claude Code or MCP-host run, and the hosted pilot (out of scope; contract §13.4 already lists them as outstanding).
 - The OAuth, token and rate-limit paths were only skimmed for correctness. A security review is a separate job.
 - The frontend (`agent-buying-ui.js`) was not exercised in a browser.
+
+## Fix round 1 (17 Dec 2026, branch `claude/aha-fixes`)
+
+Every finding was re-checked against the code and reproduced where a test could do so; each fix has a regression test that runs on SQLite and PGlite. Server fixes are in commit `2bfd637`; the receipt ordering follow-up for Q3 is in `483000e`.
+
+| id | outcome | what changed | regression test (`services/application/test/mandates.test.cjs` unless noted) |
+| --- | --- | --- | --- |
+| C1 | **FIXED** (`2bfd637`) | `approvalCovers`: every current reason must be an approved reason, and with `MANDATE_REMAINING` the remaining amount must not have shrunk since the person decided (`remainingAtDecisionMinor`). Checked in `checkHire`, `acceptOffer` and under the lock in `lockAndConsume`. An approved approval that no longer covers is stored `stale` and the person is asked again | "C1 an approval granted for one reason never covers…" (your exact $50/$25/$40 sequence), "C1 an over-budget approval lapses…"; domain "approvalCovers (C1)" |
+| C2 | **FIXED** (`2bfd637`) | The AI cancel rule is "no AI cancel once anything was delivered on this hire" (`mandate.cjs#hasDelivered`) | "C2 an AI can't cancel after a delivery, even once it asked for a revision"; domain evaluateReview case |
+| C3 | **FIXED** (`2bfd637`), option (b) | `live()` no longer requires the offer to be the selected one, so a selection waiting on approval doesn't close other negotiations; `accept_offer` re-selects | "C3 a counter on another offer while one waits for approval reaches its seller" (counter, seller feed, seller accepts, hire at $24) |
+| C4 | **FIXED** (`2bfd637`) | The filters are refused with `400 FILTER_UNAVAILABLE` and a next step, and removed from the MCP tool schema; recorded in contract §13.5 (P0-5's price filter is not met until real evidence exists) | `buyer-api.test.cjs` "C4: search refuses price and delivery filters…" |
+| C5 | **FIXED** (`2bfd637`) | `receipt.approvals` gives each approval's status now (`approvalStatus` against the current fingerprint); `get_job`, its `nextStep` ("call accept_offer again") and the D11 key use it | "C5 the receipt reports each approval's status now…"; `buyer-api.test.cjs` "C5: get_job reports a stale or expired approval…" |
+| C6 | **FIXED** (`2bfd637`) | `mandates.keepApprovalExtension` runs after every buyer counter and seller answer: a pending or approved approval that still matches keeps the offer alive to its 24 h | "C6 a negotiation step keeps an approved offer alive…" (approve, counter, seller declines, accept at +11 min) |
+| C7 | **FIXED** (`2bfd637`) | A matching approval is consumed (`used`) and recorded on the hold even when the hire is back within limits | "C7 an approval is used even when the hire came back within the mandate" |
+| C8 | **FIXED** (`2bfd637`) | A person's own hire on their AI's request is filed under `principal:<uid>` with `hiredBy: 'principal'`, so it never counts against the mandate; the receipt says "Hired by: You, outside the mandate". Recorded in contract §13.5 | "C8 a person's own hire on their AI's request is outside the mandate" |
+| C9 | **FIXED** (`2bfd637`) | `ledgerFor` reads `hold:<id>`, `settle:<id>` and `release:<id>` directly | "C9 the receipt ledger reads a hold's own transactions…" (1,001 earlier entries) |
+
+Native Postgres on this run: `npm run test:postgres` **43/43**, including the two outage tests that failed in your environment (cluster run as the `postgres` OS user on a copy of the repo).
