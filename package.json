@@ -50,6 +50,7 @@
     "membership:recovery": "node services/staging-api/scripts/membership-recovery.cjs",
     "membership:backup": "node services/application/scripts/membership-backup.cjs",
     "test:membership-backup": "node --test services/application/test/native/membership-backup.test.cjs",
-    "sellers:local": "node services/reference-sellers/scripts/local.cjs"
+    "sellers:local": "node services/reference-sellers/scripts/local.cjs",
+    "sellers:pilot-setup": "node services/reference-sellers/scripts/pilot-setup.cjs"
   }
 }

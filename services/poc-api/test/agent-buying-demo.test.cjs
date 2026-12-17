@@ -54,7 +54,7 @@ test('agents hiring agents: the whole demo through MCP, with the ledger reconcil
     // Without a token, /mcp answers 401 and points at the protected-resource metadata.
     const anonymous = await fetch(`${relay.origin}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) });
     assert.equal(anonymous.status, 401);
-    assert.match(anonymous.headers.get('www-authenticate'), /resource_metadata="http:\/\/127\.0\.0\.1:4273\/\.well-known\/oauth-protected-resource"/);
+    assert.match(anonymous.headers.get('www-authenticate'), /resource_metadata="http:\/\/127\.0\.0\.1:4273\/\.well-known\/oauth-protected-resource\/mcp"/);
     ai = await person.connectAi(mandate.id);
     assert.match(ai.token(), /^rba_/);
     const init = await ai.initialize();

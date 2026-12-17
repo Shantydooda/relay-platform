@@ -158,8 +158,10 @@ function createMcpClient({ url, getToken, onUnauthorized, clientInfo = { name: '
 // The demo and its tests act as the person through the same cookie routes the web
 // app uses. Never used for the AI's own calls.
 function createSession(origin) {
-  const port = new URL(origin).port || '80';
-  const cookieName = `relay_local_session_${port}`;
+  // The session cookie Relay sets: __Host- prefixed over HTTPS (the hosted pilot),
+  // one per port on a local loopback server.
+  const parsed = new URL(origin);
+  const cookieName = parsed.protocol === 'https:' ? '__Host-relay_poc_session' : `relay_local_session_${parsed.port || '80'}`;
   let cookie = null, csrf = null;
   async function call(path, { method = 'GET', body } = {}) {
     const headers = { Origin: origin };

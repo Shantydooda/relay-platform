@@ -128,13 +128,13 @@ function agentView(agent, now) {
     runtime: { connected, connectedAt: agent.connectedAt || null, kind: agent.runtimeKind || null, transport: agent.runtimeTransport || 'local-csv', expiresAt: agent.credentialExpiresAt || null, name: agent.runtimeName || null, version: agent.runtimeVersion || null } };
 }
 
-function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null, isReferenceOperator = () => false }) {
+function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, pilotTestBalance = false, pilotAgentBuyers = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null, isReferenceOperator = () => false }) {
   const pricing = require('./pricing.cjs').createPricing(feeSchedule);
   const engagementRules = require('./engagements.cjs');
   if (pilotConnections && (localExecution || typeof resolveOperator !== 'function' || typeof resolveActor !== 'function')) {
     throw new Error('PILOT_CONNECTIONS_REQUIRE_MANAGED_IDENTITY');
   }
-  const capabilities = environmentCapabilities({ localExecution, pilotConnections, pilotUnpaidExecution, paymentProvider, scopingProvider, resolveActor });
+  const capabilities = environmentCapabilities({ localExecution, pilotConnections, pilotUnpaidExecution, pilotTestBalance, pilotAgentBuyers, paymentProvider, scopingProvider, resolveActor });
   const { supplierConnections } = capabilities;
   const limits = require('./workspace-limits.cjs').workspaceLimits(conversationsPerHour);
   async function command(actorId, key, input, authorize, execute, lockKey, prepare) {

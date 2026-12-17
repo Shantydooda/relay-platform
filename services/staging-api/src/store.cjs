@@ -478,6 +478,8 @@ function createManagedStore({
           return current;
         },
         accessBoundary,
+        // AI buyers (build contract §11) re-read their person's memberships here.
+        { resolveMemberships },
       )
     : store;
 }

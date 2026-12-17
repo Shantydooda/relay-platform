@@ -18,7 +18,7 @@ const { HttpError } = require('../../../packages/contracts/src/input.cjs');
 const { createMcpHandler } = require('../../../packages/buyer-mcp/src/server.cjs');
 const { SUPPORTED_PROTOCOL_VERSIONS, ERRORS, error: rpcError } = require('../../../packages/buyer-mcp/src/protocol.cjs');
 const { buyerOperations, authBudget, authFailed } = require('./buyer-api.cjs');
-const { clientAddress } = require('./oauth-routes.cjs');
+const { clientAddress, resourceMetadataUrl } = require('./oauth-routes.cjs');
 
 const handlers = new WeakMap();
 function handlerFor(store) {
@@ -26,8 +26,10 @@ function handlerFor(store) {
   return handlers.get(store);
 }
 
+// MCP authorization (2025-06-18) and RFC 9728 §5.1: a 401 names the protected
+// resource metadata, so a host such as claude.ai can discover Relay's OAuth server.
 function challenge(expected, extra = '') {
-  return `Bearer resource_metadata="${expected.origin}/.well-known/oauth-protected-resource"${extra}`;
+  return `Bearer resource_metadata="${resourceMetadataUrl(expected.origin)}", scope="buy"${extra}`;
 }
 function bearer(req) {
   const match = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
@@ -48,6 +50,14 @@ async function mcpRoute({ req, res, url, store, send, jsonBody, expected, trustP
   // A browser page on another origin must never reach the server through a
   // rebound DNS name; a real MCP host sends no Origin or Relay's own.
   if (req.headers.origin !== undefined && req.headers.origin !== expected.origin) return refuse(403, 'ORIGIN_FORBIDDEN', 'This origin is not permitted.');
+  // CORS: no Access-Control-Allow-Origin is ever granted. MCP hosts (claude.ai's
+  // connector servers, Claude Desktop through them, Claude Code) call server to
+  // server; a preflight from Relay's own pages needs nothing more than this.
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, { Allow: 'POST, OPTIONS' });
+    res.end();
+    return true;
+  }
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return refuse(405, 'METHOD_NOT_ALLOWED', 'Relay’s MCP server is stateless: POST JSON-RPC messages; there is no SSE stream.');

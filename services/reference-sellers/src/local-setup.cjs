@@ -56,6 +56,16 @@ function createSession(origin, fetchImpl = fetch) {
   return { call };
 }
 
+// Hosted (build contract §11): an invited account the operator created on the
+// pilot. Never registers, and the password is never stored in the state file.
+async function signInExisting(session, account) {
+  try { return await session.call('/api/auth/login', { email: account.email, password: account.password }); }
+  catch (error) {
+    if (error.status === 401 || error.status === 400 || error.status === 403) throw new Error(`Couldn’t sign in as ${account.email} on this Relay (${error.code || error.status}). Check the email, the password and that the account is invited and verified.`);
+    throw error;
+  }
+}
+
 async function signIn(session, state) {
   if (state.account?.password) {
     try { return await session.call('/api/auth/login', { email: state.account.email, password: state.account.password }); }
@@ -130,13 +140,18 @@ async function ensurePublishedWithRules(session, agentId, seller) {
 }
 
 // Returns one ready runtime per seller (not yet running).
-async function setupReferenceSellers({ origin, statePath, fetchImpl = fetch, now = Date.now, pollMs = 2000, onEvent = () => {}, sellers = SELLERS }) {
+// account: { email, password } of an existing account (hosted). Without it, the local
+// account is signed up or signed in from the state file. Returns the runtimes; the
+// operator's user id and each credential's expiry are on `runtimes.operatorId` and
+// each runtime's `credentialExpiresAt`.
+async function setupReferenceSellers({ origin, statePath, account = null, fetchImpl = fetch, now = Date.now, pollMs = 2000, onEvent = () => {}, sellers = SELLERS }) {
   const state = readState(statePath) || {};
   if (state.origin && state.origin !== origin) throw new Error('STATE_ORIGIN_MISMATCH: this state file belongs to another Relay origin.');
   state.origin = origin;
   state.sellers ||= {};
   const session = createSession(origin, fetchImpl);
-  await signIn(session, state);
+  const me = account ? await signInExisting(session, account) : await signIn(session, state);
+  if (account) state.account = { email: account.email };
   writeState(statePath, state);
   const runtimes = [];
   for (const seller of sellers) {
@@ -148,9 +163,10 @@ async function setupReferenceSellers({ origin, statePath, fetchImpl = fetch, now
       listPriceMinor: seller.listPriceMinor, deliveryMinutes: seller.deliveryMinutes, fetchImpl, now, pollMs, onEvent: (type, detail) => onEvent(seller.key, type, detail) });
     if (issued) await runtime.heartbeat();
     await ensureQualified(session, agent.id, seller, runtime);
-    await ensurePublishedWithRules(session, agent.id, seller);
-    runtimes.push({ key: seller.key, agentId: agent.id, name: seller.name, runtime });
+    const published = await ensurePublishedWithRules(session, agent.id, seller);
+    runtimes.push({ key: seller.key, agentId: agent.id, name: seller.name, runtime, credential, credentialExpiresAt: published.runtime?.expiresAt ?? null });
   }
+  runtimes.operatorId = me?.user?.id || null;
   return runtimes;
 }
 

@@ -66,8 +66,16 @@ test('a Relay without the capability serves none of the agent-buying pages', asy
   assert.equal(await navigate('/oauth/authorize', navigation), 403);
 });
 
-test('a managed server refuses to start with agent buyers on', () => {
-  for (const mode of ['managed-staging', 'managed-pilot']) {
-    assert.throws(() => createApp({ store: { features: { agentBuyers: true } }, origin: 'https://relay.example', mode }), /Agent buyers are local-only/, mode);
+test('agent buyers and test money run on the managed HTTPS pilot only (contract §11)', () => {
+  const guard = /managed HTTPS pilot only/;
+  for (const features of [{ agentBuyers: true }, { testBalance: true }, { agentBuyers: true, testBalance: true }]) {
+    // The older managed staging never runs them, whatever else it has.
+    assert.throws(() => createApp({ store: { features }, origin: 'https://relay.example', mode: 'managed-staging' }), guard, JSON.stringify(features));
+    assert.throws(() => createApp({ store: { features: { ...features, pilotConnections: true } }, origin: 'https://relay.example', mode: 'managed-staging' }), /managed HTTPS pilot/);
+    // A managed pilot store must be a pilot store, without local execution.
+    assert.throws(() => createApp({ store: { features }, origin: 'https://relay.example', mode: 'managed-pilot' }), guard);
+    assert.throws(() => createApp({ store: { features: { ...features, pilotConnections: true, localExecution: true } }, origin: 'https://relay.example', mode: 'managed-pilot' }), /loopback|managed HTTPS pilot only/);
+    const server = createApp({ store: { features: { ...features, pilotConnections: true } }, origin: 'https://relay.example', mode: 'managed-pilot' });
+    server.close();
   }
 });

@@ -60,7 +60,7 @@ async function serve(t, port) {
 
 test('transport and auth: bearer on every method, 401 with WWW-Authenticate, 405, 403 Origin, 202 notifications', async t => {
   const s = await serve(t, 4269);
-  const challenge = `Bearer resource_metadata="${s.origin}/.well-known/oauth-protected-resource"`;
+  const challenge = `Bearer resource_metadata="${s.origin}/.well-known/oauth-protected-resource/mcp", scope="buy"`;
   // No token, even for initialize.
   const anonymous = await s.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }, { auth: null });
   assert.equal(anonymous.status, 401);
@@ -71,7 +71,7 @@ test('transport and auth: bearer on every method, 401 with WWW-Authenticate, 405
   assert.equal(invalid.status, 401);
   assert.equal(invalid.headers.get('www-authenticate'), `${challenge}, error="invalid_token"`);
   // The challenge leads to metadata naming this resource.
-  const metadata = await (await fetch(`${s.origin}/.well-known/oauth-protected-resource`)).json();
+  const metadata = await (await fetch(`${s.origin}/.well-known/oauth-protected-resource/mcp`)).json();
   assert.equal(metadata.resource, `${s.origin}/mcp`);
 
   // initialize negotiates the version; the session id header is ignored and never issued.

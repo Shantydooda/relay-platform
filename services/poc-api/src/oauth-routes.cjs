@@ -14,7 +14,11 @@ const { HttpError, fail } = require('../../../packages/contracts/src/input.cjs')
 
 const REGISTER_LIMIT = 16384;
 const FORM_LIMIT = 8192;
-const PATHS = new Set(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/token']);
+const METADATA_PATHS = new Set(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']);
+const PATHS = new Set([...METADATA_PATHS, '/oauth/register', '/oauth/token']);
+const isMetadataPath = path => METADATA_PATHS.has(path);
+// RFC 9728 §3.1: the metadata for resource <origin>/mcp lives at this path-inserted address.
+const resourceMetadataUrl = origin => `${origin}/.well-known/oauth-protected-resource/mcp`;
 
 function clientAddress(req, trustProxy = false) {
   const socket = req.socket?.remoteAddress || 'unknown';
@@ -89,8 +93,18 @@ async function oauthRoutes({ req, res, url, store, send, expected, trustProxy })
   if (!PATHS.has(path) || !store.features?.agentBuyers) return false;
   const origin = expected.origin;
   try {
-    if (path.startsWith('/.well-known/')) {
+    if (METADATA_PATHS.has(path)) {
+      // Public, credential-free discovery documents: any origin may read them (no
+      // cookies are ever sent or honoured here). Everything else stays same-origin.
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'MCP-Protocol-Version', 'Access-Control-Max-Age': '600' });
+        res.end();
+        return true;
+      }
       if (req.method !== 'GET') fail(405, 'invalid_request', 'Use GET.');
+      // The metadata never changes between deploys of one origin; let hosts cache it briefly.
+      res.setHeader('Cache-Control', 'public, max-age=300');
       send(200, path.startsWith('/.well-known/oauth-protected-resource') ? protectedResource(origin) : authorizationServer(origin));
       return true;
     }
@@ -119,4 +133,4 @@ async function oauthRoutes({ req, res, url, store, send, expected, trustProxy })
   }
 }
 
-module.exports = { oauthRoutes, formBody, protectedResource, authorizationServer, clientAddress };
+module.exports = { oauthRoutes, formBody, protectedResource, authorizationServer, clientAddress, isMetadataPath, resourceMetadataUrl };

@@ -212,7 +212,8 @@ function createAgentConnections(context) {
     const current = await resolve(connection.principalId).catch(() => null);
     if (!current?.user?.id || current.organization || current.user.id !== connection.principalId) fail(401, 'CONNECTION_REVOKED', 'This AI connection is no longer available.');
     const agent = Object.freeze({ connectionId: connection.id, mandateId: connection.mandateId, tokenId: record.id, scopes: Object.freeze([...record.scopes]) });
-    const actor = Object.freeze({ user: current.user, memberships: current.memberships || [], agent });
+    const user = current.user.name || !connection.principalName ? current.user : { ...current.user, name: connection.principalName };
+    const actor = Object.freeze({ user, memberships: current.memberships || [], agent });
     return { actor, connectionId: connection.id, mandateId: connection.mandateId, scopes: [...record.scopes], mandateState: mandateState(mandate, now()) };
   }
 
@@ -312,7 +313,10 @@ function createAgentConnections(context) {
         await revokeConnection(repo, existing, 'replaced');
       }
       const time = now(), connectionId = randomUUID();
-      const connection = { id: connectionId, ownerId: actor.user.id, tenantId: mandateId, status: 'active', principalId: actor.user.id, mandateId,
+      // principalName: the person's display name at consent. The hosted membership
+      // authority resolves ids only, so the AI's actor takes the name from here.
+      const principalName = typeof actor.user.name === 'string' && actor.user.name.trim() ? [...actor.user.name.trim()].slice(0, 80).join('') : null;
+      const connection = { id: connectionId, ownerId: actor.user.id, tenantId: mandateId, status: 'active', principalId: actor.user.id, principalName, mandateId,
         clientId: client.id, clientName: client.clientName, createdAt: time, lastUsedAt: null, revokedAt: null, version: 1 };
       await repo.save('ai-connection', connection);
       const current = await repo.get('mandate', mandateId, true);
