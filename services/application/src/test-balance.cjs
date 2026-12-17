@@ -180,7 +180,9 @@ function createTestBalance(context) {
     // hold is filed under the person and shown as "hired by you".
     const byAi = !!actor.agent && !!task.agentBuyer;
     const mandateId = byAi ? task.agentBuyer.mandateId : null, connectionId = task.agentBuyer?.connectionId || null;
-    const hold = { id: randomUUID(), ownerId: principalId, tenantId: mandateId || `principal:${principalId}`, status: 'held', hiredBy: byAi ? 'ai' : 'principal',
+    // The hold's place in its mandate's order, counted under the mandate lock (Q3: "left after this job").
+    const mandateSeq = mandateId ? (await pages(after => repo.page('balance-hold', 'tenant_id', mandateId, { after, limit: PAGE, statuses: ['held', 'settled', 'released'] }))).length + 1 : null;
+    const hold = { id: randomUUID(), ownerId: principalId, tenantId: mandateId || `principal:${principalId}`, status: 'held', hiredBy: byAi ? 'ai' : 'principal', mandateSeq,
       principalId, mandateId, connectionId, taskId: task.id, assignmentId: assignment.id, offerId: offer.id, agentId: offer.agentId, operatorId: offer.operatorId,
       amountMinor, payoutMinor, feeMinor, currency: offer.currency || CURRENCY, testMoney: true,
       approvalId, createdAt: at, settledAt: null, releasedAt: null, reason: null, version: 1 };

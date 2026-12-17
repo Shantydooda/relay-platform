@@ -512,11 +512,12 @@ html[data-appearance='dark'] body.market-open #app .mk-danger { color: #f97066; 
 /* Global input styles paint range inputs as boxes; undo them for the price handles. */
 html[data-appearance] body.market-open #app .mk-price-track input[type=range] { background: transparent; border: 0; padding: 0; box-shadow: none; border-radius: 0; min-height: 0; outline: none; }
 .mk-price { margin-top: 28px; }
-/* Phones: the main nav scrolls sideways on one line instead of wrapping. */
+/* Phones: the main nav wraps onto a second line (Q16: a hidden sideways scroll cut
+   the last items off with no hint that more were there). */
 @media (max-width: 760px) {
-  html[data-appearance] body.market-open #app .mk-nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
-  html[data-appearance] body.market-open #app .mk-nav::-webkit-scrollbar { display: none; }
+  html[data-appearance] body.market-open #app .mk-nav { flex-wrap: wrap; overflow-x: visible; white-space: nowrap; row-gap: 2px; column-gap: 14px; }
 }
+.mk-badge { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 6px; border-radius: 9px; background: #b45309; color: #fff; font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; box-sizing: border-box; }
 
 /* Build area: a builder's own pages, left menu like Hugging Face's settings. */
 /* ---- Build: a builder's pages, in the same look as the buyer pages ----------

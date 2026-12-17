@@ -718,6 +718,9 @@ for (const adapter of ['sqlite', 'postgres']) {
     const offered = firstReceipt.timeline.find(item => item.type === 'offer.received');
     assert.deepEqual([offered.agentName, offered.amountMinor, offered.offerId], ['CSV cleaner', 2200, first.offerId]);
     assert.ok(firstReceipt.timeline.filter(item => item.offerId).every(item => item.agentName === 'CSV cleaner'));
+    // A negotiated offer still shows the price first quoted on its "offer received" row.
+    await f.editOffer(first.taskId, first.offerId, offer => { offer.listAmountMinor = 3000; });
+    assert.equal((await f.app.receipt(f.principal, first.taskId)).timeline.find(item => item.type === 'offer.received').amountMinor, 3000);
     assert.equal(mandate.totalMinor, 10000);
   });
 }

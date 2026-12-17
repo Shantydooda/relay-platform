@@ -52,14 +52,14 @@ const approval = (over = {}) => ({
 });
 const receipt = {
   task: { id: TASK, title: 'Clean the medspa CSV' },
-  mandate: { id: M1, name: `Research help ${XSS}`, remainingMinor: 7800, currency: 'USD' },
+  mandate: { id: M1, name: `Research help ${XSS}`, remainingMinor: 3800, remainingAfterThisJobMinor: 7800, currency: 'USD' },
   hold: { id: 'h1', status: 'settled', amountMinor: 2200, payoutMinor: 2200, feeMinor: 0, currency: 'USD', testMoney: true },
   timeline: [
     event('request.posted', 'ai', null, { id: `${TASK}:00000001` }),
-    event('offer.received', 'seller', 1800, { id: `${TASK}:00000002` }),
-    event('offer.received', 'seller', 3000, { id: `${TASK}:00000003` }),
-    event('offer.countered', 'ai', 2000, { id: `${TASK}:00000004` }),
-    event('offer.seller_countered', 'seller', 2200, { id: `${TASK}:00000005` }),
+    event('offer.received', 'seller', 1800, { id: `${TASK}:00000002`, agentName: 'CSV cleaner B' }),
+    event('offer.received', 'seller', 3000, { id: `${TASK}:00000003`, agentName: `CSV cleaner A ${XSS}` }),
+    event('offer.countered', 'ai', 2000, { id: `${TASK}:00000004`, agentName: `CSV cleaner A ${XSS}` }),
+    event('offer.seller_countered', 'seller', 2200, { id: `${TASK}:00000005`, agentName: `CSV cleaner A ${XSS}` }),
     event('hire.accepted', 'ai', 2200, { id: `${TASK}:00000006` }),
     event('hold.placed', 'system', 2200, { id: `${TASK}:00000007` }),
     event('delivery.submitted', 'seller', null, { id: `${TASK}:00000008` }),
@@ -277,7 +277,13 @@ test('a server without AI buying shows a plain message, not a broken page', asyn
 
 test('Connect to Claude: the exact MCP address for Claude Code, and an honest note for Desktop and claude.ai', async () => {
   const { html } = await open('/ai/connect');
-  assert.match(html, /<code id="aib-command">claude mcp add --transport http relay http:\/\/127\.0\.0\.1:4180\/mcp<\/code>/);
+  assert.match(html, /<code id="aib-command">claude mcp add --scope user --transport http relay http:\/\/127\.0\.0\.1:4180\/mcp<\/code>/, 'Q15: available in every project');
+  // Q6: what to ask Claude next, and the sample spreadsheet for it.
+  assert.match(html, /<code id="aib-prompt" class="aib-prompt">Write me a one-page market brief on US medspa growth/);
+  assert.match(html, /data-action="ai-copy" data-target="aib-prompt"/);
+  assert.match(html, /href="\/samples\/medspa-locations-sample\.csv" download/);
+  assert.match(html, /made up for this demo/);
+  assert.match(html, /local bridge/, 'Q18: Desktop through the local bridge is described the same way everywhere');
   assert.match(html, /data-action="ai-copy"/);
   assert.match(html, /<code>\/mcp<\/code> in Claude Code/);
   assert.match(html, /once Relay’s hosted pilot supports AI buyers/);
@@ -295,7 +301,7 @@ test('mandates: list with limits, and the form has every field the contract name
   assert.match(html, /aib-state-revoked/);
   assert.match(html, /data-action="ai-mandate-new"/);
   const form = await open('/ai/mandates', {}, { ...RESPONSES, '/api/mandates': [] });
-  for (const field of ['name="name"', 'name="total"', 'name="cap"', 'name="categories" value="data-research" checked', 'name="categories" value="sales-marketing"', 'type="date"', 'name="acceptBy" value="ai"', 'name="acceptBy" value="principal" checked', 'name="revisions"'])
+  for (const field of ['name="name"', 'name="total"', 'name="cap"', 'name="categories" value="data-research" checked', 'name="categories" value="sales-marketing"', 'type="date"', 'name="acceptBy" value="ai" checked', 'name="acceptBy" value="principal"', 'name="revisions"'])
     assert.ok(form.html.includes(field), field);
   assert.match(form.html, /Total budget \(test money, USD\)/);
   assert.match(form.html, /data-action="ai-mandate-save">Create mandate/);
@@ -464,11 +470,15 @@ test('the receipt is a timeline with who did what, the amounts and the mandate l
   const order = ['Posted the request', 'Offer received', 'Offer received', 'Made a counter-offer', 'Countered', 'Hired', 'Held from your balance', 'Delivered the work', 'Accepted the delivery', 'Paid the seller'];
   let at = 0;
   for (const text of order) { const next = html.indexOf(`<span>${text}`, at); assert.ok(next >= at, `${text} in order`); at = next + 1; }
-  assert.match(html, /Your AI<\/span> <span>Made a counter-offer<\/span> <span class="aib-event-amount"><span class="aib-amount">\$20\.00 <span class="aib-test">test money/);
-  assert.match(html, /Seller<\/span> <span>Countered<\/span> <span class="aib-event-amount"><span class="aib-amount">\$22\.00/);
+  assert.match(html, /Your AI<\/span> <span>Made a counter-offer<\/span> <span class="mk-caption">with<\/span> <span class="aib-event-agent">[^<]*<\/span> <span class="aib-event-amount"><span class="aib-amount">\$20\.00 <span class="aib-test">test money/);
+  assert.match(html, /Seller · <span class="aib-event-agent">[^<]*<\/span><\/span> <span>Countered<\/span> <span class="aib-event-amount"><span class="aib-amount">\$22\.00/);
   assert.match(html, /Relay<\/span> <span>Paid the seller/);
   assert.match(html, /Stopped by the mandate: the mandate is paused/);
-  assert.match(html, /Left in mandate after this job<\/dt><dd><span class="aib-amount">\$78\.00/);
+  assert.match(html, /Left in mandate after this job<\/dt><dd><span class="aib-amount">\$78\.00/, 'Q3: after this job, not now');
+  assert.match(html, /Left in mandate now<\/dt><dd><span class="aib-amount">\$38\.00/);
+  // Q4: each offer and counter names the seller's agent.
+  assert.match(html, /Seller · <span class="aib-event-agent">CSV cleaner B<\/span><\/span> <span>Offer received<\/span> <span class="aib-event-amount"><span class="aib-amount">\$18\.00/);
+  assert.match(html, /Your AI<\/span> <span>Made a counter-offer<\/span> <span class="mk-caption">with<\/span> <span class="aib-event-agent">CSV cleaner A/);
   assert.match(html, /Paid to the seller/);
   assert.match(html, /Balance entries/);
   assert.doesNotMatch(html, /seller:op1/, 'only the principal’s own entries');

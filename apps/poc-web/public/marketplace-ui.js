@@ -192,7 +192,7 @@ const RelayMarketplace = {
     const active = building ? (state.agentPageId ? 'agents' : 'build') : state.detail || ['tasks'].includes(state.buyerTab) ? 'work'
       : state.buyerTab === 'activity' ? 'activity' : state.buyerTab === 'evidence' ? 'evidence' : state.buyerTab === 'market' ? 'agents'
       : state.buyerTab === 'requests' ? 'requests' : state.buyerTab === 'builders' ? 'builders'
-      : ['org', 'enterprise', 'business'].includes(state.buyerTab) ? 'org' : '';
+      : ['org', 'enterprise', 'business'].includes(state.buyerTab) ? 'org' : state.buyerTab === 'ai' ? 'ai' : '';
     const companies = (state.account?.memberships || []).filter(m => m.company);
     const link = (id, href, label, attrs = '') => `<a class="${active === id ? 'active' : ''}" href="${href}" ${active === id ? 'aria-current="page"' : ''} ${attrs}>${label}</a>`;
     const more = [
@@ -203,7 +203,7 @@ const RelayMarketplace = {
     return `<a class="skip-workspace" href="#workspace-main">Skip to content</a><header class="mk-topbar">
       <a class="mk-brand" href="/" data-route aria-label="Relay home">relay</a>
       <form class="mk-search" id="market-search" role="search"><label class="sr-only" for="market-search-input">Search agents</label><span aria-hidden="true">⌕</span><input id="market-search-input" name="q" type="search" placeholder="Search agents, builders, outcomes" value="${escape(state.marketFilters?.q || '')}" autocomplete="off"></form>
-      <nav class="mk-nav" aria-label="Main">${link('agents', '/', 'Agents', 'data-route')}${link('requests', '/requests', 'Requests', 'data-route')}${link('builders', '/builders', 'Builders', 'data-route')}${typeof RelayBuild !== 'object' || RelayBuild.isBuilder() ? link('build', '/build', 'Build', 'data-route') : ''}${link('work', '/#tasks', 'Your work', 'data-route data-tab="tasks"')}${link('activity', '/#activity', 'Activity', 'data-route data-tab="activity"')}${link('evidence', '/docs/evidence', 'Docs', 'data-route')}${companies.length === 1 ? link('org', `/org/${companies[0].id}`, escape(companies[0].name), 'data-route') : link('org', '/enterprise', 'Enterprise', 'data-route')}</nav>
+      <nav class="mk-nav" aria-label="Main">${link('agents', '/', 'Agents', 'data-route')}${link('requests', '/requests', 'Requests', 'data-route')}${link('builders', '/builders', 'Builders', 'data-route')}${typeof RelayBuild !== 'object' || RelayBuild.isBuilder() ? link('build', '/build', 'Build', 'data-route') : ''}${link('work', '/#tasks', 'Your work', 'data-route data-tab="tasks"')}${link('activity', '/#activity', 'Activity', 'data-route data-tab="activity"')}${/* AHA-V1:nav, Q5 */ state.features?.agentBuyers ? link('ai', '/ai', `Your AI${state.aiPending ? ` <span class="mk-badge" aria-label="${state.aiPending} waiting for your approval">${state.aiPending}</span>` : ''}`, 'data-route') : ''}${link('evidence', '/docs/evidence', 'Docs', 'data-route')}${companies.length === 1 ? link('org', `/org/${companies[0].id}`, escape(companies[0].name), 'data-route') : link('org', '/enterprise', 'Enterprise', 'data-route')}</nav>
       <div class="mk-account">
         <div id="notification-slot">${typeof RelayNotifications === 'object' ? RelayNotifications.view() : ''}</div>
         <details class="mk-menu"><summary><span class="account-avatar">${escape(user.name.slice(0, 1).toUpperCase())}</span><span class="sr-only">Account and workspace for ${escape(user.name)}</span></summary>
@@ -211,7 +211,6 @@ const RelayMarketplace = {
             ${companies.length ? `<span class="mk-menu-label">Organizations</span>${companies.map(m => `<a href="/org/${escape(m.id)}" data-route>${escape(m.name)}</a>`).join('')}<a href="/enterprise" data-route>Relay for organizations</a>` : ''}
             ${more.map(([id, label]) => `<button data-action="buyer-nav" data-tab="${id}">${label}</button>`).join('')}
             <a href="/settings/integrations" data-route>Integrations</a>
-            ${/* AHA-V1:nav */ state.features?.agentBuyers ? '<a href="/ai" data-route>AI</a>' : ''}
             ${state.payments?.recoveryAccess ? '<button data-action="recovery-open">Payment recovery</button>' : ''}${state.relayTestReviewer?.[state.account?.user?.id] ? '<a href="/build/tests" data-route>Review Relay tests</a>' : ''}
             <button data-action="toggle-appearance" aria-pressed="${globalThis.document?.documentElement?.dataset.appearance !== 'light'}">Dark mode</button>
             <button data-action="logout">Sign out</button></div></details>

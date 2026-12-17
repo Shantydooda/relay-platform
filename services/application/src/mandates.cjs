@@ -536,6 +536,11 @@ function createMandates(context) {
   }
 
   // ---- receipt and AI activity -----------------------------------------------------
+  // Q4: an offer row shows the price first quoted, not the price negotiated since.
+  function quotedTotal(offer) {
+    if (!Number.isSafeInteger(offer.listAmountMinor)) return buyerTotal(offer) ?? null;
+    return offer.listAmountMinor + (buyerTotal(offer) - offer.amountMinor);
+  }
   function derivedEvents(task, stored) {
     const recorded = new Set(stored.map(item => item.type));
     const derived = [];
@@ -545,7 +550,7 @@ function createMandates(context) {
       // Older offer.received events carry no offer id: the offer created at the same moment is the one.
       const offer = item.type === 'offer.received' ? task.offers.find(candidate => item.offerId ? candidate.id === item.offerId : candidate.createdAt === item.createdAt) || null : null;
       derived.push({ id: `${task.id}:task:${item.sequence}`, principalId: task.agentBuyer?.principalId || task.ownerId, taskId: task.id, mandateId: task.agentBuyer?.mandateId || null,
-        connectionId: null, actor: mapping[1], type: mapping[0], amountMinor: offer ? buyerTotal(offer) ?? null : null,
+        connectionId: null, actor: mapping[1], type: mapping[0], amountMinor: offer ? quotedTotal(offer) : null,
         offerId: offer?.id || item.offerId || null, holdId: null, approvalId: null, data: {}, at: item.createdAt, seq: null, derived: true });
     }
     return derived;
@@ -580,7 +585,8 @@ function createMandates(context) {
   async function remainingAfter(repo, mandate, hold) {
     if (!hold || hold.mandateId !== mandate.id || hold.tenantId !== mandate.id) return null;
     const holds = await pages(repo, 'balance-hold', 'tenant_id', mandate.id, { statuses: ['held', 'settled'] });
-    const before = holds.filter(item => item.createdAt < hold.createdAt || item.id === hold.id || (item.createdAt === hold.createdAt && item.id < hold.id));
+    const sequenced = Number.isSafeInteger(hold.mandateSeq);
+    const before = holds.filter(item => item.id === hold.id || (sequenced && Number.isSafeInteger(item.mandateSeq) ? item.mandateSeq < hold.mandateSeq : item.createdAt < hold.createdAt));
     return Math.max(0, mandate.totalMinor - before.reduce((sum, item) => sum + item.amountMinor, 0));
   }
 

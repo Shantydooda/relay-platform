@@ -25,6 +25,7 @@ const RelayAgentBuying = {
     CATEGORY: 'This kind of work isn’t in the mandate’s categories.',
   },
   ACTORS: { ai: 'Your AI', seller: 'Seller', principal: 'You', system: 'Relay' },
+  EXAMPLE_PROMPT: 'Write me a one-page market brief on US medspa growth using this spreadsheet: <path to medspa-locations-sample.csv>. The data is messy, so hire an agent on Relay to clean it first, within my mandate.',
   EVENTS: {
     'request.posted': 'Posted the request',
     'offer.received': 'Offer received',
@@ -272,11 +273,15 @@ const RelayAgentBuying = {
       : `<button type="button" class="aib-button" data-action="ai-mandate-status" data-id="${escape(m.id)}" data-status="paused" data-version="${escape(m.version)}">Pause</button>`) : '';
     const confirming = state.aiConfirm?.action === 'disconnect' && state.aiConfirm.id === c.id;
     const disconnect = c.status === 'revoked' || !c.id ? ''
-      : confirming ? `<span class="mk-inline-confirm" role="alert">Disconnect? It can’t buy again until you reconnect it. Jobs under way carry on.
+      : confirming ? `<span class="mk-inline-confirm" role="alert" tabindex="-1" id="aib-confirm">Disconnect? It can’t buy again until you reconnect it. Jobs under way carry on.
           <button type="button" class="aib-button mk-danger" data-action="ai-disconnect" data-id="${escape(c.id)}" data-version="${escape(c.version)}">Disconnect</button>
           <button type="button" class="aib-button" data-action="ai-confirm-cancel">Keep</button></span>`
       : `<button type="button" class="aib-button" data-action="ai-disconnect" data-id="${escape(c.id)}" data-version="${escape(c.version)}">Disconnect</button>`;
-    const recent = (item.recent || []).slice(0, 3);
+    // Q10: three by default, all of them on request; each event links to its request.
+    const showAll = !!state.aiShowAll?.[c.id];
+    const recent = (item.recent || []).slice(0, showAll ? undefined : 3);
+    const more = (item.recent || []).length > 3
+      ? `<button type="button" class="aib-button aib-more" data-action="ai-show-all" data-id="${escape(c.id)}" aria-expanded="${showAll}">${showAll ? 'Show fewer' : `See all ${(item.recent || []).length} recent actions`}</button>` : '';
     return `<li class="aib-row aib-connection" data-connection="${escape(c.id)}">
       <div class="aib-row-head"><span class="aib-row-name"><strong>${escape(c.clientName || 'AI connection')}</strong>
         <span class="mk-caption">Mandate <a href="/ai/mandates/${escape(m.id)}" data-route>${escape(m.name || 'mandate')}</a> · connected ${escape(this.day(c.createdAt))} · last action ${escape(this.ago(item.lastActionAt || c.lastUsedAt))}</span></span>
@@ -285,7 +290,7 @@ const RelayAgentBuying = {
         <dt>Held for jobs</dt><dd>${this.amount(item.heldMinor || 0, m.currency)}</dd>
         <dt>Left in mandate</dt><dd>${this.amount(remaining, m.currency)} of ${this.amount(m.totalMinor, m.currency)}</dd>
         <dt>Per hire</dt><dd>up to ${this.amount(m.perHireCapMinor, m.currency)}</dd></dl>
-      ${recent.length ? `<ol class="mk-timeline aib-recent">${recent.map(e => this.eventRow(e)).join('')}</ol>` : '<p class="mk-caption">No purchases yet.</p>'}
+      ${recent.length ? `<ol class="mk-timeline aib-recent">${recent.map(e => this.eventRow(e, m.currency, { link: true })).join('')}</ol>${more}` : '<p class="mk-caption">No purchases yet.</p>'}
       <div class="aib-actions">${pause}${disconnect}</div>
       ${status === 'paused' ? '<p class="mk-caption">Paused: its next action is refused until you resume. Jobs already hired carry on.</p>' : ''}</li>`;
   },
@@ -296,7 +301,8 @@ const RelayAgentBuying = {
     const mandates = this.mandateList().filter(m => this.mandateState(m) === 'active');
     const origin = globalThis.location?.origin || '';
     const url = config.mcpUrl || `${origin}/mcp`;
-    const command = `claude mcp add --transport http relay ${url}`;
+    // Q15: --scope user makes Relay available in every Claude Code project, not just this folder.
+    const command = `claude mcp add --scope user --transport http relay ${url}`;
     const localhost = globalThis.location?.hostname === 'localhost';
     const hosted = /^https:\/\//.test(url);
     const mandateStep = mandates.length
@@ -309,14 +315,20 @@ const RelayAgentBuying = {
         <li><h2>Add Relay to Claude Code</h2>
           <p class="mk-caption">Run this in a terminal on this computer:</p>
           <div class="aib-command"><code id="aib-command">${escape(command)}</code>
-            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-command">Copy</button></div>
+            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-command">${this.copyLabel('aib-command')}</button></div>
           ${localhost ? '<p class="aib-problem" role="alert">Open Relay at 127.0.0.1 rather than localhost before connecting. Relay only answers on the exact address.</p>' : ''}
           <p class="mk-caption">Then type <code>/mcp</code> in Claude Code and choose <strong>Authenticate</strong> for relay. Your browser opens Relay to approve the connection.</p></li>
         <li><h2>Approve in Relay</h2><p class="mk-caption">Relay shows which app is asking and where it sends you back. Pick a mandate and allow it. You can pause or disconnect it from <a href="/ai" data-route>AI activity</a> at any time.</p></li>
+        <li><h2>Ask Claude for something</h2>
+          <p class="mk-caption">Try the demo: download the sample spreadsheet, then paste this into Claude Code with the file’s path.</p>
+          <div class="aib-command"><code id="aib-prompt" class="aib-prompt">${escape(this.EXAMPLE_PROMPT)}</code>
+            <button type="button" class="aib-button" data-action="ai-copy" data-target="aib-prompt">${this.copyLabel('aib-prompt')}</button></div>
+          <p><a class="aib-button" href="/samples/medspa-locations-sample.csv" download="medspa-locations-sample.csv">Download the sample spreadsheet (CSV)</a></p>
+          <p class="mk-caption">The spreadsheet is made up for this demo and deliberately messy. Claude buys the cleaning with test money, inside your mandate.</p></li>
       </ol>
       <section class="aib-card"><h2>Claude Desktop and claude.ai</h2>
         ${hosted ? `<p class="mk-caption">Add a custom connector in Claude’s settings with this address:</p><div class="aib-command"><code>${escape(url)}</code></div>`
-          : '<p class="mk-caption">These connect through Claude’s servers, which can’t reach a Relay running on your own computer. They’ll connect once Relay’s hosted pilot supports AI buyers. Until then, use Claude Code here.</p>'}</section>`;
+          : '<p class="mk-caption">claude.ai and Claude Desktop’s custom connectors go through Claude’s servers, which can’t reach a Relay running on your own computer; they’ll work once Relay’s hosted pilot supports AI buyers. Claude Desktop on this computer can connect through Relay’s local bridge instead (steps in docs/Buyer-MCP.md). The easiest path today is Claude Code, above.</p>'}</section>`;
   },
 
   // ---- /ai/mandates and /ai/mandates/<id> -------------------------------------
@@ -350,7 +362,7 @@ const RelayAgentBuying = {
         ${status === 'paused'
           ? `<button type="button" class="mk-primary primary" data-action="ai-mandate-status" data-id="${escape(mandate.id)}" data-status="active" data-version="${version}">Resume</button>`
           : status === 'active' ? `<button type="button" class="aib-button" data-action="ai-mandate-status" data-id="${escape(mandate.id)}" data-status="paused" data-version="${version}">Pause</button>` : ''}
-        ${confirming ? `<span class="mk-inline-confirm" role="alert">Revoke for good? Your AI’s next action is refused, and this can’t be undone. Jobs already hired carry on.
+        ${confirming ? `<span class="mk-inline-confirm" role="alert" tabindex="-1" id="aib-confirm">Revoke for good? Your AI’s next action is refused, and this can’t be undone. Jobs already hired carry on.
             <button type="button" class="aib-button mk-danger" data-action="ai-mandate-status" data-id="${escape(mandate.id)}" data-status="revoked" data-version="${version}">Revoke</button>
             <button type="button" class="aib-button" data-action="ai-confirm-cancel">Keep</button></span>`
           : `<button type="button" class="aib-button mk-danger" data-action="ai-mandate-status" data-id="${escape(mandate.id)}" data-status="revoked" data-version="${version}">Revoke</button>`}</div>`;
@@ -359,7 +371,7 @@ const RelayAgentBuying = {
       ${this.head(mandate.name || 'Mandate', `${this.stateTag(status)} ${mandate.connection ? `Used by ${escape(mandate.connection.clientName || 'an AI')}.` : 'No AI connected.'}`)}
       <section class="aib-card"><dl class="aib-facts"><dt>Used</dt><dd>${this.amount(used, mandate.currency)}</dd>
         <dt>Left</dt><dd>${this.amount(mandate.remainingMinor ?? mandate.totalMinor, mandate.currency)} of ${this.amount(mandate.totalMinor, mandate.currency)}</dd></dl>
-        <p class="mk-caption">Changing limits applies to your AI’s next action. Money already held for a job stays held.</p>${controls}
+        ${status === 'revoked' ? '' : '<p class="mk-caption">Changing limits applies to your AI’s next action. Money already held for a job stays held.</p>'}${controls}
         <div class="form-error" role="alert"></div></section>
       ${status === 'revoked' ? '' : this.mandateForm(mandate)}`;
   },
@@ -368,7 +380,8 @@ const RelayAgentBuying = {
     const value = minor => (Number.isFinite(minor) ? (minor / 100).toFixed(2).replace(/\.00$/, '') : '');
     const expires = mandate?.expiresAt || Date.now() + 30 * this.DAY;
     const chosen = mandate?.categories || (fields.find(f => f.seed) ? [fields.find(f => f.seed).id] : []);
-    const acceptBy = mandate?.acceptBy || 'principal';
+    // Q7: the demo's default (spec step 2): "My AI may accept deliveries itself".
+    const acceptBy = mandate?.acceptBy || 'ai';
     const prefix = mandate ? 'aib-edit' : 'aib-new';
     const boxes = fields.length ? fields.map(f => `<label class="aib-check"><input type="checkbox" name="categories" value="${escape(f.id)}"${chosen.includes(f.id) ? ' checked' : ''}> ${escape(f.label)}</label>`).join('')
       : '<p class="mk-caption">Categories couldn’t load. Refresh to try again.</p>';
@@ -511,8 +524,8 @@ const RelayAgentBuying = {
       <fieldset class="aib-fieldset"><legend>Kinds of work it may buy</legend>${fields.map(f => `<label class="aib-check"><input type="checkbox" name="categories" value="${escape(f.id)}"${f.id === seed ? ' checked' : ''}> ${escape(f.label)}</label>`).join('')}</fieldset>
       <label for="aib-consent-expires">Expires on</label><input id="aib-consent-expires" name="expires" type="date" value="${escape(this.dateValue(Date.now() + 30 * this.DAY))}">
       <fieldset class="aib-fieldset"><legend>Who accepts deliveries</legend>
-        <label class="aib-check"><input type="radio" name="acceptBy" value="ai"> My AI may accept them</label>
-        <label class="aib-check"><input type="radio" name="acceptBy" value="principal" checked> I accept them myself</label></fieldset>
+        <label class="aib-check"><input type="radio" name="acceptBy" value="ai" checked> My AI may accept them</label>
+        <label class="aib-check"><input type="radio" name="acceptBy" value="principal"> I accept them myself</label></fieldset>
       <label class="aib-check"><input type="checkbox" name="revisions"> My AI may ask for one revision without asking me</label></div>`;
   },
   // What Relay sends back to approve or deny: the AI app's own request, unchanged.
@@ -556,10 +569,20 @@ const RelayAgentBuying = {
       <dl class="aib-facts"><dt>Mandate</dt><dd>${mandate?.id ? `<a href="/ai/mandates/${escape(mandate.id)}" data-route>${escape(mandate.name || 'Mandate')}</a>` : 'None'}</dd>
         <dt>Price</dt><dd>${hold ? this.amount(hold.amountMinor, currency) : 'Not hired yet'}</dd>
         <dt>Payment</dt><dd>${escape(holdState)}</dd>
-        ${mandate && Number.isFinite(mandate.remainingMinor) ? `<dt>Left in mandate after this job</dt><dd>${this.amount(mandate.remainingMinor, currency)}</dd>` : ''}</dl>
+        ${mandate && Number.isFinite(mandate.remainingAfterThisJobMinor) ? `<dt>Left in mandate after this job</dt><dd>${this.amount(mandate.remainingAfterThisJobMinor, currency)}</dd>` : ''}
+        ${mandate && Number.isFinite(mandate.remainingMinor) ? `<dt>Left in mandate now</dt><dd>${this.amount(mandate.remainingMinor, currency)}</dd>` : ''}
+        ${hold?.hiredBy === 'principal' ? '<dt>Hired by</dt><dd>You, outside the mandate</dd>' : ''}</dl>
       ${timeline.length ? `<ol class="mk-timeline aib-timeline">${timeline.map(e => this.eventRow(e, currency)).join('')}</ol>` : '<p class="mk-caption">Nothing has happened yet.</p>'}
       ${ledger.length ? `<details class="aib-ledger"><summary>Balance entries</summary><ul>${ledger.map(e => `<li><span>${escape({ hold: 'Held', settle: 'Settled', release: 'Released', grant: 'Granted' }[e.kind] || e.kind)} · ${escape(/:held$/.test(e.account) ? 'held' : 'available')}</span> ${this.amount(e.amountMinor, e.currency || currency)}</li>`).join('')}</ul></details>` : ''}
     </section>`;
+  },
+  // Q8: who accepted the delivery on a request your AI posted, from its receipt.
+  acceptedLine(task) {
+    const timeline = state.aiReceipts?.[task.id]?.data?.timeline || [];
+    const accepted = [...timeline].reverse().find(event => event.type === 'delivery.accepted');
+    if (accepted?.actor === 'ai') return 'Your AI accepted this delivery.';
+    if (accepted?.actor === 'principal') return 'You accepted this delivery.';
+    return 'This delivery was accepted.';
   },
   async fetchReceipt(task, key) {
     if (typeof api !== 'function') return;
@@ -573,14 +596,21 @@ const RelayAgentBuying = {
     }
     if (state.detail?.task.id === task.id && typeof render === 'function') render();
   },
-  eventRow(event, currency) {
+  // Q4: each row says which seller's agent it concerns: the seller's own rows
+  // name it ("Seller · CSV cleaner A"), the AI's and yours say who it was to.
+  TO_AGENT: new Set(['offer.countered', 'approval.requested', 'approval.approved', 'approval.declined', 'hire.accepted', 'hold.placed', 'action.refused']),
+  eventRow(event, currency, { link = false } = {}) {
+    const agent = event.agentName ? String(event.agentName) : '';
     const who = this.ACTORS[event.actor] || 'Relay';
     let what = this.EVENTS[event.type] || String(event.type || '').replace(/[._]/g, ' ');
     if (event.type === 'action.refused' && this.REFUSALS[event.data?.code]) what += `: ${this.REFUSALS[event.data.code]}`;
     const money = Number.isFinite(event.amountMinor) ? this.amount(event.amountMinor, event.data?.currency || currency) : '';
+    const sellerName = event.actor === 'seller' && agent ? ` · <span class="aib-event-agent">${escape(agent)}</span>` : '';
+    const toAgent = event.actor !== 'seller' && agent && this.TO_AGENT.has(event.type) ? ` <span class="mk-caption">with</span> <span class="aib-event-agent">${escape(agent)}</span>` : '';
+    const open = link && event.taskId ? ` <a class="aib-event-link" href="/tasks/${encodeURIComponent(event.taskId)}" data-route>View receipt</a>` : '';
     return `<li class="mk-tl-item aib-event aib-actor-${escape(event.actor || 'system')}"><span class="mk-tl-dot" aria-hidden="true"></span>
-      <span class="mk-tl-text"><span class="mk-tl-who">${escape(who)}</span> <span>${escape(what)}</span>${money ? ` <span class="aib-event-amount">${money}</span>` : ''}
-        <time class="mk-caption">${escape(this.ago(event.at))}</time></span></li>`;
+      <span class="mk-tl-text"><span class="mk-tl-who">${escape(who)}${sellerName}</span> <span>${escape(what)}</span>${toAgent}${money ? ` <span class="aib-event-amount">${money}</span>` : ''}
+        <time class="mk-caption">${escape(this.ago(event.at))}</time>${open}</span></li>`;
   },
 
   // ---- Actions (data-action="ai-…") ---------------------------------------
@@ -588,6 +618,7 @@ const RelayAgentBuying = {
     const action = button.dataset.action;
     if (action === 'ai-copy') return this.copy(button);
     if (action === 'ai-confirm-cancel') { state.aiConfirm = null; render(); return true; }
+    if (action === 'ai-show-all') { state.aiShowAll = { ...(state.aiShowAll || {}), [button.dataset.id]: !state.aiShowAll?.[button.dataset.id] }; render(); return true; }
     if (action === 'ai-mandate-new') { state.aiMandateNew = !state.aiMandateNew; render(); document.getElementById('aib-new-name')?.focus(); return true; }
     if (action === 'ai-mandate-save') return this.saveMandate(button.closest('form'));
     if (action === 'ai-mandate-status') return this.setStatus(button);
@@ -599,10 +630,26 @@ const RelayAgentBuying = {
   },
   async copy(button) {
     const text = document.getElementById(button.dataset.target)?.textContent || '';
-    try { await navigator.clipboard.writeText(text); notice.textContent = 'Copied.'; }
-    catch { notice.textContent = 'Select the command and copy it.'; }
+    try {
+      await navigator.clipboard.writeText(text);
+      notice.textContent = 'Copied.';
+      // Q14: the button itself says so for a moment. Kept in state, so a re-render
+      // in the meantime shows it too.
+      const target = button.dataset.target;
+      state.aiCopied = target;
+      button.textContent = 'Copied';
+      clearTimeout(this.copiedTimer);
+      this.copiedTimer = setTimeout(() => {
+        if (state.aiCopied === target) state.aiCopied = null;
+        button.textContent = 'Copy';
+        if (typeof render === 'function') render();
+      }, 2000);
+    } catch { notice.textContent = 'Select the text and copy it.'; }
     return true;
   },
+  copyLabel(target) { return state.aiCopied === target ? 'Copied' : 'Copy'; },
+  // Q12: keyboard focus follows the inline "are you sure?" question.
+  focusConfirm() { document.getElementById('aib-confirm')?.focus(); },
   async saveMandate(form) {
     if (!form) return true;
     const body = this.mandateBody(form);
@@ -625,7 +672,7 @@ const RelayAgentBuying = {
   async setStatus(button) {
     const { id, status } = button.dataset;
     if (status === 'revoked' && !(state.aiConfirm?.action === 'revoke' && state.aiConfirm.id === id)) {
-      state.aiConfirm = { action: 'revoke', id }; render(); return true;
+      state.aiConfirm = { action: 'revoke', id }; render(); this.focusConfirm(); return true;
     }
     await command(`/api/mandates/${encodeURIComponent(id)}/status`, 'POST', { status, expectedVersion: Number(button.dataset.version) });
     state.aiConfirm = null;
@@ -636,7 +683,7 @@ const RelayAgentBuying = {
   async disconnect(button) {
     const id = button.dataset.id;
     if (!(state.aiConfirm?.action === 'disconnect' && state.aiConfirm.id === id)) {
-      state.aiConfirm = { action: 'disconnect', id }; render(); return true;
+      state.aiConfirm = { action: 'disconnect', id }; render(); this.focusConfirm(); return true;
     }
     await command(`/api/agent-connections/${encodeURIComponent(id)}/revoke`, 'POST', { expectedVersion: Number(button.dataset.version) });
     state.aiConfirm = null;

@@ -170,4 +170,14 @@ html[data-appearance='dark'] .aib-actor-seller .mk-tl-dot { background: #173323;
   .aib-consent { padding: 18px 16px; border-radius: 0; border-left: 0; border-right: 0; }
   .aib-actions > :is(.mk-primary, .aib-button) { flex: 1 1 auto; }
   .aib-amount { white-space: normal; }
+  /* Q16: the four AI tabs wrap instead of scrolling off the right edge. */
+  html[data-appearance] body.market-open #app .aib .mk-build-nav { flex-wrap: wrap; overflow-x: visible; gap: 4px; }
+  html[data-appearance] body.market-open #app .aib .mk-build-nav .mk-menu-label { flex: 1 0 100%; margin: 0 0 2px; }
 }
+/* Q4/Q10: who an event is about, and a link to its request. */
+.aib-event-agent { color: var(--mk-text); }
+.aib-event-link { font-size: 13px; }
+.aib-more { margin-top: 8px; }
+/* Q6: the example prompt and the sample file on Connect to Claude. */
+.aib-prompt { white-space: pre-wrap; word-break: break-word; }
+.aib-receipt-top { margin-top: 0; }
