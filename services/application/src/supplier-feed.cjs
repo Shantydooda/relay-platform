@@ -14,6 +14,10 @@ async function saveTask(repo, task) {
   // Acquire an assigned agent before the budget; execution uses the same order.
   if (task.assignment) await repo.get('agent', task.assignment.agentId, true);
   await require('./approvals.cjs').syncApproval(repo, task);
+  // AHA-V1:save-task. Settle or release a test-balance hold, and keep the seller's
+  // negotiation index in step, on every task write (§2.3, §2.10).
+  await require('./test-balance.cjs').syncHold(repo, task);
+  await require('./negotiation.cjs').syncIndex(repo, task);
   await repo.save('task', task);
   if (!task.assignment) return;
   const assignment = task.assignment;
@@ -40,7 +44,7 @@ function assignmentItem(task, now) {
     attempt: value.attempt, leaseUntil: value.leaseUntil || 0, next: agentNext(value, now) };
 }
 
-function createSupplierFeed({ repository, credentials, opportunityView, now = Date.now }) {
+function createSupplierFeed({ repository, credentials, opportunityView, negotiation, now = Date.now }) {
   async function events(principal, after = '', limit = 50) {
     const page = pageInput(after, limit);
     if (after && !after.startsWith(`${principal.agentId}:`)) fail(400, 'INVALID_CURSOR', 'Use a cursor from this agent.');
@@ -88,7 +92,8 @@ function createSupplierFeed({ repository, credentials, opportunityView, now = Da
         (!task.preferredAgentId || task.preferredAgentId === principal.agentId) &&
         task.retryOf?.excludedAgentId !== principal.agentId &&
         require('./processing-region.cjs').allows(task.requiredRegion, agent) &&
-        (!task.preferredOperatorId || task.preferredOperatorId === principal.actor.user.id)
+        (!task.preferredOperatorId || task.preferredOperatorId === principal.actor.user.id) &&
+        negotiation.visibleTo(agent, task) // AHA-V1:supplier-opportunities-visible
       ).map(task => { const item = opportunityView(task, principal.actor); return item && { ...item, fits: fits(task) }; }).filter(Boolean),
         nextCursor: last ? `${last.key[0]}:${last.key[1]}` : page.after, hasMore: ordered.length > page.limit };
     });

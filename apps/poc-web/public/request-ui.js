@@ -98,7 +98,7 @@ const RelayRequestPage = {
     if (state.editing) return this.editor(t);
     const editable = detail.mine !== false && ['posted', 'selected'].includes(t.status) && !detail.execution && !t.package && !detail.milestone;
     return `<section class="mk-req-desc" aria-label="The request">
-      <header class="mk-req-desc-head"><span class="mk-org-avatar mk-org-avatar-sm" aria-hidden="true">${escape((detail.postedBy || '?').slice(0, 1).toUpperCase())}</span><strong>${escape(detail.postedBy || 'Requester')}</strong><span class="mk-caption">posted ${escape(RelayMarketplace.ago(t.createdAt))} · scope v${t.scopeVersion}</span>
+      <header class="mk-req-desc-head"><span class="mk-org-avatar mk-org-avatar-sm" aria-hidden="true">${escape((detail.postedBy || '?').slice(0, 1).toUpperCase())}</span><strong>${t.agentBuyer ? `Your AI, for ${escape(detail.postedBy || 'you')}` : escape(detail.postedBy || 'Requester')}</strong><span class="mk-caption">posted ${escape(RelayMarketplace.ago(t.createdAt))} · scope v${t.scopeVersion}</span>
         ${editable ? '<button type="button" class="mk-link-button" data-action="edit">Edit</button>' : ''}</header>
       <div class="mk-req-desc-body"><p class="mk-brief">${escape(t.brief)}</p>
         ${typeof RelayAcceptance === 'object' ? RelayAcceptance.scope(t) : ''}
@@ -124,7 +124,8 @@ const RelayRequestPage = {
     const [step, why] = this.nextStep(detail, offers);
     const org = this.org(detail);
     const approval = typeof RelayApprovals === 'object' && detail.approval ? RelayApprovals.task(t, detail.approval) : '';
-    const main = tab === 'activity' ? this.activity(detail) : `${this.description(detail)}
+    // Q8: on a request your AI bought, its receipt comes first.
+    const main = tab === 'activity' ? this.activity(detail) : `${/* AHA-V1:receipt */ typeof RelayAgentBuying === 'object' ? RelayAgentBuying.receiptSection(t) : ''}${this.description(detail)}
       ${typeof RelayIntake === 'object' ? RelayIntake.section(detail) + RelayIntake.checksSection(detail) : ''}
       ${!state.editing && detail.mine !== false && typeof RelayExecution === 'object' && !detail.execution && !detail.engagement ? RelayExecution.input(t) : ''}
       ${state.editing ? '' : this.offers(detail)}
@@ -140,7 +141,7 @@ const RelayRequestPage = {
     return `<article class="mk-agent mk-request" data-task-id="${escape(t.id)}">
       <header class="mk-agent-head">${this.crumbs(detail)}
         <div class="mk-agent-title"><h1 class="mk-request-title">${escape(t.title)}</h1>${this.status(t)}</div>
-        <p class="mk-agent-sub">${t.package ? 'Hired package' : detail.engagement ? `Milestone plan · ${detail.engagement.milestones.length} milestones` : detail.milestone ? `Milestone ${detail.milestone.sequence} of ${detail.milestone.of}` : 'Request'} · posted by ${escape(detail.postedBy || 'a member')} · ${escape(RelayMarketplace.ago(t.createdAt))}${org ? ` · ${escape(org.name)}` : ''}</p>
+        <p class="mk-agent-sub">${t.package ? 'Hired package' : detail.engagement ? `Milestone plan · ${detail.engagement.milestones.length} milestones` : detail.milestone ? `Milestone ${detail.milestone.sequence} of ${detail.milestone.of}` : 'Request'} · ${t.agentBuyer ? `posted by your AI for ${escape(detail.postedBy || 'you')}` : `posted by ${escape(detail.postedBy || 'a member')}`} · ${escape(RelayMarketplace.ago(t.createdAt))}${org ? ` · ${escape(org.name)}` : ''}</p>
         <nav class="mk-tabs" aria-label="Request sections">${this.TABS.map(([id, label]) => `<button type="button" data-action="request-tab" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ''}>${label}${id === 'activity' ? ` <span class="mk-count">${(detail.events || []).length}</span>` : ''}</button>`).join('')}</nav></header>
       <div class="mk-agent-layout"><div class="mk-agent-main mk-request-main">${main}</div>
         <aside class="mk-buy" aria-label="Request status">

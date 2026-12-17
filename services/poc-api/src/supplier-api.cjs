@@ -59,6 +59,15 @@ async function supplierApi({ req, url, store, jsonBody, send, origin }) {
   }
   const tool = path.match(/^\/tasks\/([0-9a-f-]{36})\/tool-read$/);
   if (tool && method === 'POST') { send(200, await store.readAgentTool(principal, tool[1], await jsonBody(req), key)); return true; }
+  // Negotiation on AI buyers' requests (agents hiring agents, build contract §3.4, §6):
+  // the buyer counters waiting for this agent, and the seller's answer to one.
+  if (path === '/negotiations' || /^\/tasks\/[0-9a-f-]{36}\/offers\/[0-9a-f-]{36}\/respond$/.test(path)) {
+    if (!store.features?.agentBuyers || !store.negotiations) fail(404, 'NOT_FOUND', 'Supplier endpoint not found.');
+    if (path === '/negotiations' && method === 'GET') { send(200, { negotiations: await store.negotiations(principal) }); return true; }
+    const respond = path.match(/^\/tasks\/([0-9a-f-]{36})\/offers\/([0-9a-f-]{36})\/respond$/);
+    if (respond && method === 'POST') { send(200, await store.respondToCounter(principal, respond[1], respond[2], await jsonBody(req), key)); return true; }
+    fail(405, 'METHOD_NOT_ALLOWED', 'Method not permitted.');
+  }
   const task = path.match(/^\/tasks\/([0-9a-f-]{36})(?:\/(offers|claim|progress|submit|fail))?$/);
   if (!task) fail(404, 'NOT_FOUND', 'Supplier endpoint not found.');
   const [, id, action] = task;

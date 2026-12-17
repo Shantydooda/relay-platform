@@ -5,7 +5,10 @@ const { createSqliteRepository } = require('../../application/src/repository.cjs
 const { createApplication } = require('../../application/src/service.cjs');
 const { fail } = require('../../../packages/contracts/src/input.cjs');
 
-async function createUnifiedLocalStore({ feeSchedule = '', authDb, applicationDb, repository: suppliedRepository, storage = 'sqlite', now = Date.now, localExecution = false, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, connectionVault = null, connectionProviders = [], paymentRecoveryUserIds = [], relayTestReviewerIds = [], autoAcceptAfterMs = null, refundOnEnd = false }) {
+// The account `npm run sellers:local` signs up (services/reference-sellers/src/local-setup.cjs).
+const REFERENCE_SELLER_EMAIL = 'reference-sellers@relay.local';
+
+async function createUnifiedLocalStore({ feeSchedule = '', authDb, applicationDb, repository: suppliedRepository, storage = 'sqlite', now = Date.now, localExecution = false, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, connectionVault = null, connectionProviders = [], paymentRecoveryUserIds = [], relayTestReviewerIds = [], autoAcceptAfterMs = null, refundOnEnd = false, referenceSellerEmail = REFERENCE_SELLER_EMAIL }) {
   const identity = createStore(authDb, now, { identityOnly: true });
   const repository = suppliedRepository || createSqliteRepository(applicationDb);
   await importLegacyLocalData(authDb, repository);
@@ -23,9 +26,13 @@ async function createUnifiedLocalStore({ feeSchedule = '', authDb, applicationDb
       WHERE m.user_id=?`).all(id);
     return { user, memberships };
   }
+  // Relay's reference sellers (build contract §9) sign up as one local account;
+  // their agents are labelled "Relay reference agent" in search_agents. Read from
+  // the identity store, so an agent can't claim the label through its own name.
+  const isReferenceOperator = id => Boolean(referenceSellerEmail) && authDb.prepare('SELECT email FROM users WHERE id=?').get(id)?.email === referenceSellerEmail;
   const { guardLocalAccess, createAccessBoundary } = require('./access-guard.cjs');
   const boundary = createAccessBoundary(repository);
-  const application = createApplication({ repository: boundary.repository, objectStore, fileScanner, now, localExecution, scopingProvider, paymentProvider, driveProvider, attioProvider, connectionVault, connectionProviders, paymentRecoveryUserIds, relayTestReviewerIds, resolveOperator, resolveActor: resolveOperator, autoAcceptAfterMs, feeSchedule, refundOnEnd });
+  const application = createApplication({ repository: boundary.repository, objectStore, fileScanner, now, localExecution, scopingProvider, paymentProvider, driveProvider, attioProvider, connectionVault, connectionProviders, paymentRecoveryUserIds, relayTestReviewerIds, resolveOperator, resolveActor: resolveOperator, autoAcceptAfterMs, feeSchedule, refundOnEnd, isReferenceOperator });
   const guarded = guardLocalAccess({ identity, application, repository, resolveOperator, now, boundary });
   return {
     ...guarded, features: { ...application.features, builderOrganizations: true }, repository, storage,

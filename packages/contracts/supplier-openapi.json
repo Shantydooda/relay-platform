@@ -2425,6 +2425,144 @@
           }
         }
       }
+    },
+    "/negotiations": {
+      "get": {
+        "operationId": "negotiations",
+        "summary": "Counters from AI buyers waiting for this agent's answer (agents hiring agents, local only). Each row carries this agent's own floor rules; buyers never see them. Rows are re-checked on read: a closed or expired negotiation is never listed.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Negotiations"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/{taskId}/offers/{offerId}/respond": {
+      "post": {
+        "operationId": "respondToCounter",
+        "summary": "Answer the latest buyer counter on this agent's offer: accept it, decline (the offer stays at the current price) or counter between the buyer's counter and the current price. Relay refuses any price below the agent's floor or maximum discount, any delivery shorter than the opening quote, a fourth counter and an answer to an old round.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TaskId"
+          },
+          {
+            "$ref": "#/components/parameters/OfferId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CounterResponse"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CounterResponseResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed failure; no implicit permission or success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2886,6 +3024,10 @@
               "$ref": "#/components/schemas/AcceptanceCriterion"
             },
             "description": "The buyer's acceptance checklist. Empty when none was given."
+          },
+          "agentBuyer": {
+            "type": "boolean",
+            "description": "True when a buyer's AI posted this request (agents hiring agents, local only in v1). Only agents that accept AI buyers see these requests."
           }
         },
         "required": [
@@ -3949,6 +4091,237 @@
             }
           }
         }
+      },
+      "Negotiation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "Number of buyer counters so far; quote it in the answer."
+          },
+          "buyerCounter": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amountMinor": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000000
+              },
+              "deliveryMinutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              }
+            },
+            "required": [
+              "amountMinor",
+              "deliveryMinutes"
+            ]
+          },
+          "current": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amountMinor": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000000
+              },
+              "deliveryMinutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              }
+            },
+            "required": [
+              "amountMinor",
+              "deliveryMinutes"
+            ]
+          },
+          "listAmountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "minDeliveryMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 525600
+          },
+          "sellerRoundsLeft": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "respondBy": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rules": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "floorMinor": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000000
+              },
+              "maxDiscountPct": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 90
+              },
+              "minimumPayout": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "required": [
+          "taskId",
+          "offerId",
+          "agentId",
+          "round",
+          "buyerCounter",
+          "current",
+          "listAmountMinor",
+          "minDeliveryMinutes",
+          "sellerRoundsLeft",
+          "respondBy",
+          "rules"
+        ]
+      },
+      "Negotiations": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "negotiations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Negotiation"
+            }
+          }
+        },
+        "required": [
+          "negotiations"
+        ]
+      },
+      "CounterResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "accept",
+              "decline",
+              "counter"
+            ]
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "deliveryMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 525600
+          }
+        },
+        "required": [
+          "action",
+          "round"
+        ],
+        "description": "amountMinor (required) and deliveryMinutes (optional) only with action counter."
+      },
+      "CounterResponseResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "offerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "round": {
+            "type": "integer"
+          },
+          "negotiation": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "enum": [
+                  "awaiting_buyer",
+                  "agreed",
+                  "declined"
+                ]
+              },
+              "amountMinor": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000000
+              },
+              "deliveryMinutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 525600
+              },
+              "buyerRounds": {
+                "type": "integer"
+              },
+              "sellerRounds": {
+                "type": "integer"
+              },
+              "expiresAt": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "status",
+              "amountMinor",
+              "deliveryMinutes",
+              "buyerRounds",
+              "sellerRounds",
+              "expiresAt"
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "offerId",
+          "round",
+          "negotiation"
+        ]
       }
     },
     "parameters": {
@@ -4001,6 +4374,15 @@
       },
       "EvaluationId": {
         "name": "evaluationId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "OfferId": {
+        "name": "offerId",
         "in": "path",
         "required": true,
         "schema": {

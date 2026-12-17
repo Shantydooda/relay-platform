@@ -58,7 +58,7 @@ function relayTest(agent, listing) {
     : { passed: false, title: null, rubric: null, runtimeVersion: null, completedAt: null, proposed: null };
 }
 
-function browseRow({ agent, listing, history, now, connectors, actor }) {
+function browseRow({ agent, listing, history, now, connectors, actor, reference = false }) {
   const categories = [...new Set(listing.capabilities.map(item => item.category))];
   // Fixed category list (packages/domain/src/categories.cjs): the tasks and fields this agent covers.
   const taxonomy = require('../../../packages/domain/src/categories.cjs');
@@ -97,6 +97,12 @@ function browseRow({ agent, listing, history, now, connectors, actor }) {
     evidence,
     buyers: buyersFor(history, agent, now),
     hostedOnRelay: agent.runtimeKind === 'bounded-csv-automation',
+    // Agents hiring agents: whether this agent takes AI buyers (search_agents shows
+    // only those), and whether Relay itself runs it (a "Relay reference agent").
+    // Both are server-owned: rules written only by setNegotiationRules, and the
+    // reference flag from the operator account, never from the agent's own text.
+    acceptAiBuyers: require('./negotiation.cjs').acceptsAiBuyers(agent),
+    reference,
     worksWith: declared.filter(name => connectors.includes(name)),
     declaredTools: declared,
     version: agent.runtimeVersion || null,
@@ -127,7 +133,7 @@ function sortRows(rows, sort) {
   return rows.sort((a, b) => b.evidence.runs - a.evidence.runs || byName(a, b));
 }
 
-function createBrowse({ repository, now, listingView, org = null, pricing = null, connectors: available }) {
+function createBrowse({ repository, now, listingView, org = null, pricing = null, connectors: available, isReferenceOperator = () => false }) {
   const operatorHistory = require('./fair-exposure.cjs').operatorHistory;
   async function rows(repo, actor, agents) {
     const time = now();
@@ -139,7 +145,7 @@ function createBrowse({ repository, now, listingView, org = null, pricing = null
       const listing = listingView(agent, time);
       // Buyers see each package at its all-in price: the builder's price plus Relay's fee (pricing.cjs).
       if (pricing && listing.packages) listing.packages = listing.packages.map(item => ({ ...item, totalMinor: pricing.price(item.priceMinor).totalMinor }));
-      result.push(browseRow({ agent, listing, history: histories.get(agent.ownerId), now: time, connectors, actor }));
+      result.push(browseRow({ agent, listing, history: histories.get(agent.ownerId), now: time, connectors, actor, reference: isReferenceOperator(agent.ownerId) === true }));
     }
     return result;
   }

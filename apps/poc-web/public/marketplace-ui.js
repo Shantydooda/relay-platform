@@ -35,6 +35,8 @@ const RelayMarketplace = {
     if (doc && this.DOCS.some(item => item.slug === doc)) return { page: 'docs', id: doc };
     const integrations = typeof RelayIntegrations === 'object' ? RelayIntegrations.parse(pathname) : null;
     if (integrations) return integrations;
+    const agentBuying = typeof RelayAgentBuying === 'object' ? RelayAgentBuying.parse(pathname) : null; // AHA-V1:route
+    if (agentBuying) return agentBuying;
     const org = typeof RelayOrg === 'object' ? RelayOrg.parse(pathname) : null;
     if (org) return org;
     const build = typeof RelayBuild === 'object' ? RelayBuild.parse(pathname) : null;
@@ -46,6 +48,7 @@ const RelayMarketplace = {
     target.agentPageId = null;
     if (typeof RelayBuild === 'object' && RelayBuild.apply(route, target)) return null;
     if (typeof RelayIntegrations === 'object' && RelayIntegrations.apply(route, target)) return null;
+    if (typeof RelayAgentBuying === 'object' && RelayAgentBuying.apply(route, target)) return null; // AHA-V1:route
     if (typeof RelayOrg === 'object' && RelayOrg.apply(route, target)) return null;
     if (route.page === 'task' && target.detail?.task.id !== route.id) target.requestTab = 'request';
     if (target.buyerTab === 'org' || target.buyerTab === 'enterprise') target.projectId = null;
@@ -67,6 +70,8 @@ const RelayMarketplace = {
     if (current.buyerTab === 'evidence') return `/docs/${current.docPage || 'evidence'}`;
     const integrations = typeof RelayIntegrations === 'object' ? RelayIntegrations.path(current) : null;
     if (integrations) return integrations;
+    const agentBuying = typeof RelayAgentBuying === 'object' ? RelayAgentBuying.path(current) : null; // AHA-V1:route
+    if (agentBuying) return agentBuying;
     const org = typeof RelayOrg === 'object' ? RelayOrg.path(current) : null;
     if (org) return org;
     return '/';
@@ -119,6 +124,7 @@ const RelayMarketplace = {
     if (buyer && target.buyerTab === 'evidence' && target.docPage === 'evaluations') target.evaluationSuites = await api('/api/evaluations').catch(() => null);
     if (buyer && typeof RelayOrg === 'object') await RelayOrg.load(target);
     if (buyer && typeof RelayIntegrations === 'object') await RelayIntegrations.load(target);
+    if (buyer && typeof RelayAgentBuying === 'object') await RelayAgentBuying.load(target); // AHA-V1:route
     target.agentPage = null;
     if (target.agentPageId && (!buyer || target.buyerTab === 'market')) {
       try { target.agentPage = (await api('/api/agent-market/' + target.agentPageId)).agent; }
@@ -186,7 +192,7 @@ const RelayMarketplace = {
     const active = building ? (state.agentPageId ? 'agents' : 'build') : state.detail || ['tasks'].includes(state.buyerTab) ? 'work'
       : state.buyerTab === 'activity' ? 'activity' : state.buyerTab === 'evidence' ? 'evidence' : state.buyerTab === 'market' ? 'agents'
       : state.buyerTab === 'requests' ? 'requests' : state.buyerTab === 'builders' ? 'builders'
-      : ['org', 'enterprise', 'business'].includes(state.buyerTab) ? 'org' : '';
+      : ['org', 'enterprise', 'business'].includes(state.buyerTab) ? 'org' : state.buyerTab === 'ai' ? 'ai' : '';
     const companies = (state.account?.memberships || []).filter(m => m.company);
     const link = (id, href, label, attrs = '') => `<a class="${active === id ? 'active' : ''}" href="${href}" ${active === id ? 'aria-current="page"' : ''} ${attrs}>${label}</a>`;
     const more = [
@@ -197,7 +203,7 @@ const RelayMarketplace = {
     return `<a class="skip-workspace" href="#workspace-main">Skip to content</a><header class="mk-topbar">
       <a class="mk-brand" href="/" data-route aria-label="Relay home">relay</a>
       <form class="mk-search" id="market-search" role="search"><label class="sr-only" for="market-search-input">Search agents</label><span aria-hidden="true">⌕</span><input id="market-search-input" name="q" type="search" placeholder="Search agents, builders, outcomes" value="${escape(state.marketFilters?.q || '')}" autocomplete="off"></form>
-      <nav class="mk-nav" aria-label="Main">${link('agents', '/', 'Agents', 'data-route')}${link('requests', '/requests', 'Requests', 'data-route')}${link('builders', '/builders', 'Builders', 'data-route')}${typeof RelayBuild !== 'object' || RelayBuild.isBuilder() ? link('build', '/build', 'Build', 'data-route') : ''}${link('work', '/#tasks', 'Your work', 'data-route data-tab="tasks"')}${link('activity', '/#activity', 'Activity', 'data-route data-tab="activity"')}${link('evidence', '/docs/evidence', 'Docs', 'data-route')}${companies.length === 1 ? link('org', `/org/${companies[0].id}`, escape(companies[0].name), 'data-route') : link('org', '/enterprise', 'Enterprise', 'data-route')}</nav>
+      <nav class="mk-nav" aria-label="Main">${link('agents', '/', 'Agents', 'data-route')}${link('requests', '/requests', 'Requests', 'data-route')}${link('builders', '/builders', 'Builders', 'data-route')}${typeof RelayBuild !== 'object' || RelayBuild.isBuilder() ? link('build', '/build', 'Build', 'data-route') : ''}${link('work', '/#tasks', 'Your work', 'data-route data-tab="tasks"')}${link('activity', '/#activity', 'Activity', 'data-route data-tab="activity"')}${/* AHA-V1:nav, Q5 */ state.features?.agentBuyers ? link('ai', '/ai', `Your AI${state.aiPending ? ` <span class="mk-badge" aria-label="${state.aiPending} waiting for your approval">${state.aiPending}</span>` : ''}`, 'data-route') : ''}${link('evidence', '/docs/evidence', 'Docs', 'data-route')}${companies.length === 1 ? link('org', `/org/${companies[0].id}`, escape(companies[0].name), 'data-route') : link('org', '/enterprise', 'Enterprise', 'data-route')}</nav>
       <div class="mk-account">
         <div id="notification-slot">${typeof RelayNotifications === 'object' ? RelayNotifications.view() : ''}</div>
         <details class="mk-menu"><summary><span class="account-avatar">${escape(user.name.slice(0, 1).toUpperCase())}</span><span class="sr-only">Account and workspace for ${escape(user.name)}</span></summary>

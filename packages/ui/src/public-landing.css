@@ -167,3 +167,9 @@ main#landing-main{max-width:1280px;margin:0 auto;padding:0 32px}
 .lp-eye-sage-1{transform-origin:1758px 283px}
 .lp-eye-orange-0{transform-origin:1893px 319px}
 .lp-eye-orange-1{transform-origin:1976px 337px}
+/* Q1: "Let your own AI hire agents" in the hero, shown only where AI buying is on. */
+.lp-ai{margin-top:22px;max-width:560px;border:1px solid var(--lp-line,#e5e7eb);border-radius:10px;padding:16px 18px;background:var(--lp-soft,#f8fafc)}
+.lp-ai h2{font-size:17px;margin:0 0 6px}
+.lp-ai p{font-size:15px;margin:0 0 8px}
+.lp-ai .lp-ai-note{font-size:14px;color:var(--lp-muted)}
+.lp-ai .lp-button{margin-top:4px}

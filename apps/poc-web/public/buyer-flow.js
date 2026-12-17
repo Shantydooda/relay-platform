@@ -298,6 +298,7 @@ function taskView() {
  ${!task.orchestrationPlan && !state.editing && !['failed', 'cancelled'].includes(task.scoping?.status) ? scopingReview(task) : ''}
  ${!state.editing && task.status !== 'posted' && typeof RelayExecution === 'object' ? RelayExecution.input(task) : ''}
  ${!state.editing && !task.orchestrationPlan && (state.features?.unifiedBackend || state.authMode === 'local') ? offerCards() : ''}
+ ${/* AHA-V1:receipt */ typeof RelayAgentBuying === 'object' ? RelayAgentBuying.receiptSection(task) : ''}
  ${!(task.workPlan && task.workPlan.cadence !== 'once') && typeof RelayApprovals === 'object' ? (state.detail.execution && state.detail.approval?.status === 'approved' ? `<details><summary>Company approval · recorded</summary>${RelayApprovals.task(task, state.detail.approval)}</details>` : RelayApprovals.task(task, state.detail.approval)) : ''}
  ${!(task.workPlan && task.workPlan.cadence !== 'once') && typeof RelayPayments === 'object' ? RelayPayments.task(task, state.detail.payment, false, state.detail.execution) : ''}
  ${(!task.workPlan || task.workPlan.cadence === 'once') && !state.editing && state.reviewStart ? startReview(task) : ''}

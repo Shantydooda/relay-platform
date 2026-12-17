@@ -47,7 +47,11 @@ function createSupplierClient(options) {
     claim: (taskId, body, key) => taskCommand('claim', taskId, body, key),
     progress: (taskId, body, key) => taskCommand('progress', taskId, body, key),
     submit: (taskId, body, key) => taskCommand('submit', taskId, body, key),
-    fail: (taskId, body, key) => taskCommand('fail', taskId, body, key)
+    fail: (taskId, body, key) => taskCommand('fail', taskId, body, key),
+    // Negotiation on AI buyers' requests: counters waiting for this agent, and its answer.
+    negotiations: () => request('/negotiations'),
+    respond: (taskId, offerId, body, key) => request(`/tasks/${id(taskId)}/offers/${id(offerId)}/respond`, body, key, 'POST')
   });
 }
-module.exports = { createSupplierClient, SupplierError, shouldClaim };
+const { defaultNegotiation, createNegotiator } = require('./negotiation.cjs');
+module.exports = { createSupplierClient, SupplierError, shouldClaim, defaultNegotiation, createNegotiator };

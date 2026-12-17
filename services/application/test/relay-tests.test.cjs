@@ -324,7 +324,10 @@ test('a test proposed before cases existed still runs as one case', async t => {
 
 // Reference solvers for Relay's own tests, written from each brief alone. If a
 // seed's expected answer disagrees with its brief, these fail.
+// The CSV profile test (agents hiring agents, WS3) is solved by the reference Summarizer's own profiler.
+const csvProfile = require('../../reference-sellers/src/processors/summarize-csv.cjs');
 const SEED_SOLVERS = {
+  'CSV profile': (input, revision) => csvProfile.render(csvProfile.profileCsv(input, revision || null)),
   'Company list deduplication': (input, revision) => {
     const key = name => name.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().replace(/ (inc|llc|ltd|gmbh|corp)$/, '');
     const seen = new Map();
@@ -363,14 +366,15 @@ const SEED_SOLVERS = {
 test('Relay’s own B2B data tests are listed for everyone, can’t be reviewed, and qualify agents that solve every case', async t => {
   const f = await fixture(t);
   const listed = (await f.app.relayTests(f.other)).approved.filter(x => x.builtIn);
-  assert.deepEqual(listed.map(x => x.categoryId).sort(), ['data-cleanup', 'data-enrichment', 'lead-lists', 'web-extraction']);
+  assert.deepEqual(listed.map(x => x.categoryId).sort(), ['data-cleanup', 'data-enrichment', 'lead-lists', 'market-research', 'web-extraction']);
   assert.ok(listed.every(x => x.authorName === 'Relay' && x.caseCount === 2 && x.status === 'approved'));
   assert.ok(!JSON.stringify(listed).includes('"expected"'), 'answers stay hidden for Relay’s tests too');
   assert.equal((await f.app.relayTestQueue(f.staff)).waiting.length, 0, 'never in the review queue');
   await assert.rejects(f.app.reviewRelayTest(f.staff, listed[0].id, { expectedVersion: 1, decision: 'retire', reason: 'Not something staff change here.' }, randomUUID()), { code: 'BUILT_IN' });
 
   const categories = { 'data-cleanup': ['Data cleanup', 'Deduplicate company lists'], 'lead-lists': ['Leads', 'Build prospect lead lists'],
-    'data-enrichment': ['Data enrichment', 'Enrich and append firmographic data'], 'web-extraction': ['Web data', 'Scrape and extract web data'] };
+    'data-enrichment': ['Data enrichment', 'Enrich and append firmographic data'], 'web-extraction': ['Web data', 'Scrape and extract web data'],
+    'market-research': ['Market research', 'Company and market research profiles'] };
   for (const seed of listed) {
     const ben = await f.builder(f.other, ...categories[seed.categoryId]);
     assert.equal((await ben.agent()).capabilities[0].categoryId, seed.categoryId, `capability classified as ${seed.categoryId}`);

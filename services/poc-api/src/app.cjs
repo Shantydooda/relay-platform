@@ -6,6 +6,16 @@ const { readdirSync }=require('node:fs');
 const { resolve } = require('node:path');
 const { supplierApi } = require('./supplier-api.cjs');
 const { HttpError, fail, exactKeys } = require('./security.cjs');
+// AHA-V1:principal-routes. Cookie routes for agents hiring agents (build contract §4.3);
+// each returns true when it handled the request.
+const PRINCIPAL_ROUTE_MODULES = [
+  require('./balance-routes.cjs').balanceRoutes,
+  require('./mandate-routes.cjs').mandateRoutes,
+  require('./connection-routes.cjs').connectionRoutes,
+  require('./negotiation-routes.cjs').negotiationRoutes,
+];
+// AHA-V1:body-limit. /v1/buyer and /mcp take a CSV inline (csv_text), like the web input route.
+const BUYER_BODY_LIMIT = 400000;
 function decodePathId(value){ try { return decodeURIComponent(value); } catch { fail(400,'INVALID_ID','This address is not valid.'); } }
 const PUBLIC = resolve(__dirname,'../../../apps/poc-web/public');
 const TOKENS = resolve(__dirname,'../../../packages/ui/src/tokens.css');
@@ -43,6 +53,10 @@ const assets = {
   '/engagements-ui.js':['engagements-ui.js','text/javascript; charset=utf-8'],
   '/integrations-ui.js':['integrations-ui.js','text/javascript; charset=utf-8'],
   '/supplier-openapi.json':[resolve(__dirname,'../../../packages/contracts/supplier-openapi.json'),'application/json; charset=utf-8'],
+  // AHA-V1:assets
+  '/agent-buying-ui.js':['agent-buying-ui.js','text/javascript; charset=utf-8'],
+  '/agent-buying-ui.css':['agent-buying-ui.css','text/css; charset=utf-8'],
+  '/buyer-openapi.json':[resolve(__dirname,'../../../packages/contracts/buyer-openapi.json'),'application/json; charset=utf-8'],
   '/execution-ui.css':['execution-ui.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'],
   '/managed-auth.js':['managed-auth.js','text/javascript; charset=utf-8'],
@@ -59,7 +73,9 @@ const assets = {
   '/landing.js':[resolve(UI,'public-landing.cjs'),'text/javascript; charset=utf-8'],
   '/landing.css':[resolve(UI,'public-landing.css'),'text/css; charset=utf-8'],
   '/assets/relay-assistants.png':['assets/relay-assistants.png','image/png'],
-  '/assets/relay-assistants-wave.png':['assets/relay-assistants-wave.png','image/png']
+  '/assets/relay-assistants-wave.png':['assets/relay-assistants-wave.png','image/png'],
+  // Q6: the fictional sample spreadsheet for the market-brief demo on Connect to Claude.
+  '/samples/medspa-locations-sample.csv':['samples/medspa-locations-sample.csv','text/csv; charset=utf-8']
 };
 
 // Fixed local font assets only; no user-controlled filesystem lookup.
@@ -112,6 +128,13 @@ function createApp({db,origin,store:providedStore,mode='local-only',now=Date.now
   // Browsers share cookies across ports: keep independent local launchers isolated.
   if (providedStore?.features?.localExecution && (managed || expected.protocol !== 'http:' || expected.hostname !== '127.0.0.1')) throw new Error('Local execution requires an explicit loopback server');
   if (store.features?.pilotConnections && (mode !== 'managed-pilot' || !secure)) throw new Error('Pilot connections require the managed HTTPS pilot');
+  // AHA-V1:guard (build contract §11). Test money and AI buyers run locally, or on the
+  // managed HTTPS pilot behind its own switches; never on the older managed staging.
+  // The localExecution guard above is unchanged: on the pilot these capabilities come
+  // from their own switches, and local processes and sandbox payments stay local.
+  if ((store.features?.agentBuyers || store.features?.testBalance) && managed &&
+      (mode !== 'managed-pilot' || !secure || !store.features?.pilotConnections || store.features?.localExecution))
+    throw new Error('Agent buyers and test money run on the managed HTTPS pilot only');
   const cookieName=secure?'__Host-relay_poc_session':`relay_local_session_${expected.port||'80'}`;
   function sessionCookie(value,clear=false) {
     return `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${clear?0:managed?3600:43200}${secure?'; Secure':''}`;
@@ -139,27 +162,46 @@ function createApp({db,origin,store:providedStore,mode='local-only',now=Date.now
       }
       // Email links and external entry may render a public page, but never
       // consume a token or read account data. Verification remains a same-origin POST.
-      const publicNavigation=method==='GET'&&(path==='/'||(!managed&&path==='/drive/callback')||(managed&&path==='/auth/confirm'))
+      // AHA-V1:public-navigation: an MCP host opens /oauth/authorize from another site.
+      const publicNavigation=method==='GET'&&(path==='/'||(!managed&&path==='/drive/callback')||(managed&&path==='/auth/confirm')||(!!store.features?.agentBuyers&&path==='/oauth/authorize'))
         &&req.headers['sec-fetch-mode']==='navigate'&&req.headers['sec-fetch-dest']==='document';
-      if(req.headers['sec-fetch-site']==='cross-site'&&!publicNavigation) fail(403,'CROSS_SITE','Cross-site requests are not permitted.');
-      if(method==='GET'&&path==='/health/workers'&&!managed&&getWorkerHealth) {
+      // OAuth discovery metadata is public and credential-free; browser-based MCP clients
+      // read it cross-origin (oauth-routes.cjs answers with Access-Control-Allow-Origin: *).
+      const publicMetadata=['GET','OPTIONS'].includes(method)&&!!store.features?.agentBuyers&&require('./oauth-routes.cjs').isMetadataPath(path);
+      if(req.headers['sec-fetch-site']==='cross-site'&&!publicNavigation&&!publicMetadata) fail(403,'CROSS_SITE','Cross-site requests are not permitted.');
+      if(method==='GET'&&path==='/health/workers'&&(!managed||mode==='managed-pilot')&&getWorkerHealth) {
         const health = getWorkerHealth();
-        return send(health.status === 'healthy' ? 200 : 503, health);
+        // The pilot's view is public: names and states only, no timings or counts.
+        const body = managed ? { status: health.status, workers: health.workers.map(({ name, status }) => ({ name, status })) } : health;
+        return send(health.status === 'healthy' ? 200 : 503, body);
       }
       if(method==='GET'&&path==='/health/live') return send(200,{status:'alive'});
       if(method==='GET'&&path==='/health') {
         await store.health?.();
         return send(200,{status:'ok',service:{'local-only':'relay-local','managed-staging':'relay-staging','managed-pilot':'relay-pilot'}[mode],storage:store.storage||(managed?'postgres':'sqlite'),mode});
       }
-      if(method==='GET'&&path==='/api/config')return send(200,{authMode:managed?'managed':'local',inviteOnly:managed,features:store.features||{}});
+      // Q20: hasSession says whether a session cookie was sent, so a signed-out page
+      // doesn't ask /api/me only to be told 401. The cookie is still checked on every call.
+      // mcpUrl: the exact address to give an MCP host (Claude Code, a claude.ai custom
+      // connector), always from the configured origin, never from request headers.
+      if(method==='GET'&&path==='/api/config')return send(200,{authMode:managed?'managed':'local',inviteOnly:managed,features:store.features||{},hasSession:!!cookieToken(req,cookieName),
+        ...(store.features?.agentBuyers?{mcpUrl:`${expected.origin}/mcp`,hosted:managed}:{})});
       if (!managed && method === 'GET' && ['/drive/callback','/drive/picker'].includes(path)) res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.google.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com; frame-src https://docs.google.com; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
       // Real links into the app: the page loads, then the browser reads the path.
-      const appRoute=/^\/(?:agents|tasks)\/[0-9a-f-]{36}$/.test(path)||/^\/docs\/(?:evidence|relay-tests|evaluations|packages|revisions)$/.test(path)||/^\/org\/[0-9a-f-]{36}(?:\/(?:work|members|spending|connections|settings)|\/projects\/[0-9a-f-]{36})?$/.test(path)||/^\/build(?:\/(?:new|agents|opportunities|projects|tests|earnings|settings))?$/.test(path)||/^\/build\/agents\/[0-9a-f-]{36}(?:\/(?:overview|profile|connection|tests|offers|results))?$/.test(path)||/^\/builders\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path)||/^\/settings\/integrations(?:\/[0-9a-f-]{36})?$/.test(path)||['/post','/evidence','/enterprise','/requests','/builders'].includes(path);
+      const appRoute=/^\/(?:agents|tasks)\/[0-9a-f-]{36}$/.test(path)||/^\/docs\/(?:evidence|relay-tests|evaluations|packages|revisions)$/.test(path)||/^\/org\/[0-9a-f-]{36}(?:\/(?:work|members|spending|connections|settings)|\/projects\/[0-9a-f-]{36})?$/.test(path)||/^\/build(?:\/(?:new|agents|opportunities|projects|tests|earnings|settings))?$/.test(path)||/^\/build\/agents\/[0-9a-f-]{36}(?:\/(?:overview|profile|connection|tests|offers|results))?$/.test(path)||/^\/builders\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path)||/^\/settings\/integrations(?:\/[0-9a-f-]{36})?$/.test(path)||['/post','/evidence','/enterprise','/requests','/builders'].includes(path)
+        // AHA-V1:app-route: AI activity, Connect to Claude, mandates, approvals and the OAuth consent page.
+        ||(!!store.features?.agentBuyers&&/^\/(?:ai(?:\/(?:connect|mandates(?:\/[0-9a-f-]{36})?|approvals))?|oauth\/authorize)$/.test(path));
       if(method==='GET'&&(Object.hasOwn(assets,path)||appRoute||(managed&&path==='/auth/confirm'))) {
         const [file,type]=assets[path==='/auth/confirm'||appRoute?'/':path];
         const content=await readFile(resolve(PUBLIC,file));
         res.writeHead(200,{'Content-Type':type});return res.end(content);
       }
+      // AHA-V1:non-browser. AI buyers: OAuth, the buyer API and MCP. Each module returns false
+      // unless the path is its own and store.features.agentBuyers is on.
+      const buyerJsonBody = request => jsonBody(request, BUYER_BODY_LIMIT); // AHA-V1:body-limit
+      if (await require('./oauth-routes.cjs').oauthRoutes({ req, res, url, store, send, expected, trustProxy })) return;   // WS4
+      if (await require('./buyer-api.cjs').buyerApi({ req, res, url, store, send, jsonBody: buyerJsonBody, expected, trustProxy })) return; // WS4
+      if (await require('./mcp-route.cjs').mcpRoute({ req, res, url, store, send, jsonBody: buyerJsonBody, expected, trustProxy })) return; // WS5
       if (await supplierApi({ req, url, store, jsonBody, send, origin: expected.origin })) return;
       if(!path.startsWith('/api/')) fail(404,'NOT_FOUND','Not found.');
       const mutation=!['GET','HEAD','OPTIONS'].includes(method);
@@ -316,6 +358,8 @@ function createApp({db,origin,store:providedStore,mode='local-only',now=Date.now
         // The fixed agent category list (packages/domain/src/categories.cjs).
         if (path === '/api/categories' && method === 'GET') return send(200, { fields: require('../../../packages/domain/src/categories.cjs').taxonomy() });
         // Buyer connections and access grants (docs/specs/Buyer-Connections.md).
+        // AHA-V1:principal-routes
+        for (const routes of PRINCIPAL_ROUTE_MODULES) if (await routes({ path, method, url, req, actor, key, store, send, jsonBody })) return;
         if (path === '/api/connections' && method === 'GET') return send(200, await store.connections(actor, url.searchParams.get('tenantId') || ''));
         if (path === '/api/connections' && method === 'POST') return send(201, await store.connect(actor, await jsonBody(req), key));
         const connectionRoute = path.match(/^\/api\/connections\/([0-9a-f-]{36})\/disconnect$/);

@@ -13,7 +13,7 @@ const http = require('node:http');
 
 const ORIGIN = 'https://relay-pilot-test.onrender.com';
 
-async function pilot(t, applicationOptions = {}) {
+async function pilot(t, applicationOptions = {}, appOptions = {}) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const repository = createSqliteRepository(db);
@@ -36,7 +36,7 @@ async function pilot(t, applicationOptions = {}) {
     await composition.access.apply({ userId: users[role].id, revision: 1, expiresAt: Date.now() + 300000, memberships: [{ id: randomUUID(), role: 'owner', company: false, accessEpoch: 1 }] });
     actors[role] = await composition.store.principal(await composition.store.login({ email: users[role].email, password: 'fixture' }, 'local'));
   }
-  const server = createApp({ origin: ORIGIN, mode: 'managed-pilot', store: composition.store });
+  const server = createApp({ origin: ORIGIN, mode: 'managed-pilot', store: composition.store, ...appOptions });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   // The runtime talks to the pilot's public address; the request reaches this test server.
@@ -50,7 +50,7 @@ async function pilot(t, applicationOptions = {}) {
     });
     req.on('error', reject); if (init.body) req.write(init.body); req.end();
   });
-  return { store: composition.store, actors, fetchImpl, origin: ORIGIN, client: token => createSupplierClient({ origin: ORIGIN, token, fetchImpl }) };
+  return { store: composition.store, access: composition.access, users, actors, fetchImpl, port, origin: ORIGIN, client: token => createSupplierClient({ origin: ORIGIN, token, fetchImpl }) };
 }
 
 

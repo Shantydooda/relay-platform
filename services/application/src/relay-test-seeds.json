@@ -94,5 +94,29 @@
         "revisionExpected": "kite.ai\nmail.kite.ai\norbit-{{nonce}}.net\nshop.orbit-{{nonce}}.net\n"
       }
     ]
+  },
+  {
+    "id": "5eed0000-0000-4000-8000-000000000005",
+    "title": "CSV profile",
+    "categoryId": "market-research",
+    "brief": "The input is a CSV file. Profile it and return JSON formatted with two-space indentation: {\"rows\": number of data rows, \"columns\": [...]} with one entry per column in header order. Each entry has name, type and nulls (empty cells; empty, NA, N/A, null and none count as empty). A column whose non-empty cells are all plain numbers has type \"number\" with min, max and mean (rounded to 2 decimals). Any other column has type \"text\" with distinct (number of different values) and top: up to 5 {\"value\", \"count\"} objects, most frequent first, ties in alphabetical order.",
+    "limitation": "Checks a fixed, deterministic profile of a small synthetic CSV: counts, types, min, max, mean and most common values. Not analysis quality, insight, charts, statistics beyond these, or messy real-world files.",
+    "comparison": "lines",
+    "createdAt": 1795305600000,
+    "approvedAt": 1795305600000,
+    "cases": [
+      {
+        "input": "clinic,city,revenue,visits\nGlow {{nonce}},Austin,1200,30\nGlow {{nonce}},Austin,800,\nLumen Med Spa,Denver,,12\nAura Clinic,Austin,1000,18\n",
+        "expected": "{\n  \"rows\": 4,\n  \"columns\": [\n    {\n      \"name\": \"clinic\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 3,\n      \"top\": [\n        {\n          \"value\": \"Glow {{nonce}}\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"Aura Clinic\",\n          \"count\": 1\n        },\n        {\n          \"value\": \"Lumen Med Spa\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"city\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 2,\n      \"top\": [\n        {\n          \"value\": \"Austin\",\n          \"count\": 3\n        },\n        {\n          \"value\": \"Denver\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"revenue\",\n      \"type\": \"number\",\n      \"nulls\": 1,\n      \"min\": 800,\n      \"max\": 1200,\n      \"mean\": 1000\n    },\n    {\n      \"name\": \"visits\",\n      \"type\": \"number\",\n      \"nulls\": 1,\n      \"min\": 12,\n      \"max\": 30,\n      \"mean\": 20\n    }\n  ]\n}",
+        "revision": "Now profile only the text columns.",
+        "revisionExpected": "{\n  \"rows\": 4,\n  \"columns\": [\n    {\n      \"name\": \"clinic\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 3,\n      \"top\": [\n        {\n          \"value\": \"Glow {{nonce}}\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"Aura Clinic\",\n          \"count\": 1\n        },\n        {\n          \"value\": \"Lumen Med Spa\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"city\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 2,\n      \"top\": [\n        {\n          \"value\": \"Austin\",\n          \"count\": 3\n        },\n        {\n          \"value\": \"Denver\",\n          \"count\": 1\n        }\n      ]\n    }\n  ]\n}"
+      },
+      {
+        "input": "account,region,deals\nRef-{{nonce}},West,3\nNorthwind,East,5\nRef-{{nonce}},West,\nContoso,,4\n",
+        "expected": "{\n  \"rows\": 4,\n  \"columns\": [\n    {\n      \"name\": \"account\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 3,\n      \"top\": [\n        {\n          \"value\": \"Ref-{{nonce}}\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"Contoso\",\n          \"count\": 1\n        },\n        {\n          \"value\": \"Northwind\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"region\",\n      \"type\": \"text\",\n      \"nulls\": 1,\n      \"distinct\": 2,\n      \"top\": [\n        {\n          \"value\": \"West\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"East\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"deals\",\n      \"type\": \"number\",\n      \"nulls\": 1,\n      \"min\": 3,\n      \"max\": 5,\n      \"mean\": 4\n    }\n  ]\n}",
+        "revision": "Now profile only the text columns.",
+        "revisionExpected": "{\n  \"rows\": 4,\n  \"columns\": [\n    {\n      \"name\": \"account\",\n      \"type\": \"text\",\n      \"nulls\": 0,\n      \"distinct\": 3,\n      \"top\": [\n        {\n          \"value\": \"Ref-{{nonce}}\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"Contoso\",\n          \"count\": 1\n        },\n        {\n          \"value\": \"Northwind\",\n          \"count\": 1\n        }\n      ]\n    },\n    {\n      \"name\": \"region\",\n      \"type\": \"text\",\n      \"nulls\": 1,\n      \"distinct\": 2,\n      \"top\": [\n        {\n          \"value\": \"West\",\n          \"count\": 2\n        },\n        {\n          \"value\": \"East\",\n          \"count\": 1\n        }\n      ]\n    }\n  ]\n}"
+      }
+    ]
   }
 ]

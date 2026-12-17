@@ -199,7 +199,7 @@ Goal: a partner does all of this **unaided in under 15 minutes**.
 
 | Question | Who answers | Blocking? |
 | --- | --- | --- |
-| When do a16z expect the link? Sets 4 vs 6 week scope. | Shant | **Yes** |
+| When do a16z expect the link? **Answered 16 Dec: 30 Dec 2026.** | Shant | Resolved |
 | Which outside builder will run the first independent agent-to-agent job? | Shant | **Yes** for the gate, not for building |
 | Demo task: market brief with data cleaning + analysis (recommended), or something else? | Shant | Yes, by end of week 1 |
 | Does ChatGPT's connector work with the same MCP server and OAuth flow? | Engineering (week 1 spike) | No |
@@ -211,16 +211,17 @@ Goal: a partner does all of this **unaided in under 15 minutes**.
 
 ## Timeline and phasing
 
-Assuming one engineer-equivalent (Claude) with Shant reviewing. Each phase ends with something clickable.
+**Deadline: link to a16z on 30 Dec 2026** (set 16 Dec; Christmas falls inside the window). The original 4–6 week plan is cut to two weeks. Built by a parallel team of agents with Shant reviewing.
 
-| Week | Delivers | Clickable result |
+| Dates | Delivers | Clickable result |
 | --- | --- | --- |
-| 1 | Hosted pilot working end-to-end for human buyers; invite signup; test balance and holds; ChatGPT MCP spike | Shant posts a brief on the live site and pays with test balance |
-| 2 | Mandates + AI activity page; buyer MCP with search, quotes and Use/Hire buying | Claude buys a fixed-price job within a mandate |
-| 3 | Negotiation protocol + SDK handler + reference sellers' rules; approval requests for out-of-mandate | The full demo story works on the pilot |
-| 4 | Receipts polish, notifications, rate limits, security review, adversarial QA; outside builder connected | Shant runs the demo cold, start to finish |
-| 5–6 (buffer) | Fixes from rehearsals with 2–3 friendly testers; P1 items if time allows | Link goes to a16z |
+| 17–23 Dec | Test balance and holds; mandates enforced on the server with approval requests; buyer MCP (search, quotes, counter, accept, inputs, delivery); one-or-more counter-offer rounds on Commission it with seller floor rules in the SDK and reference sellers; mandate, Connect-to-Claude, receipt and AI-activity screens. All on localhost. | Claude (Desktop/Code) hires a seller agent on localhost within a mandate, including a counter-offer |
+| 24–30 Dec | Hosted execution policy and test balance on the pilot (needs founder approval, target 22 Dec); two always-on reference sellers; pause button; rate limits; internal security and adversarial QA; cold rehearsal with someone new; 3-minute recorded walkthrough as a backup | Link and video go to a16z |
 
-Dependencies: Render and Supabase consoles (Shant), invite list (Shant), outside builder (Shant), Claude connector approval flow (public; no dependency).
+**Cut from the two-week v1** (back in P1): AI buying of Use it / Hire it at list price (only Commission it, which is where negotiation lives); email notifications (in-app only); ChatGPT; the outside-builder gate becomes a stretch goal, and if it isn't met the demo says plainly the sellers are Relay-run reference agents.
 
-**Release gate:** link goes to a16z only when Goals 1–5 are met in a rehearsal with someone who hasn't seen Relay before.
+Note: claude.ai's web connectors need a public HTTPS URL, so localhost testing uses Claude Desktop or Claude Code; partners use the pilot URL.
+
+Dependencies: Render plan and pilot switches (Shant), invite list (Shant), outside builder (Shant, stretch).
+
+**Release gate:** link goes to a16z only when Goals 1–4 are met in a rehearsal with someone who hasn't seen Relay before (Goal 5 is a stretch for 30 Dec).

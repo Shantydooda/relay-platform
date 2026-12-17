@@ -31,8 +31,15 @@ function membership(actor, tenantId, write = false) {
   if (write && !['owner', 'employee'].includes(member.role)) fail(403, 'FORBIDDEN', 'Your role cannot change this task.');
   return member;
 }
+// AHA-V1:agent-scope (build contract D13, E8). An AI actor reaches only the tasks
+// it created under its own mandate and connection. Anything else is "not found",
+// never "forbidden", so an AI can't learn what else the principal has.
+function agentScope(actor, task) {
+  if (actor?.agent && !(task.agentBuyer?.mandateId === actor.agent.mandateId && task.agentBuyer?.connectionId === actor.agent.connectionId)) notFound();
+}
 function buyer(actor, task, write = false) {
   if (!task) notFound();
+  agentScope(actor, task);
   const member = membership(actor, task.tenantId, write);
   if (task.ownerId !== actor.user.id && member.role !== 'owner') notFound();
   return task;
@@ -56,6 +63,8 @@ function taskView(task, now) {
     waitingForPermission: waitingForPermission(task.assignment),
     pausedByBuyer: pausedByBuyer(task.assignment),
     companyApprovalRequired: !!task.companyApprovalRequired,
+    // AHA-V1:task-agent-buyer. Set when the principal's AI posted this request (§2.11); the receipt section keys off it.
+    agentBuyer: task.agentBuyer ? { mandateId: task.agentBuyer.mandateId, connectionId: task.agentBuyer.connectionId, revisionsUsed: task.agentBuyer.revisionsUsed } : null,
     approvalStatus,
     recurringScheduleId: task.recurringScheduleId || null, scheduleId: task.scheduleId || null, scheduledFor: task.scheduledFor || null,
     workPlan: task.workPlan || null, orchestrationPlan: task.orchestrationPlan || null, orchestrationStep: task.orchestrationStep ? { ...task.orchestrationStep, handoffs: task.orchestrationStep.handoffs.map(({sourceTaskId,submissionId,submissionVersion})=>({sourceTaskId,submissionId,submissionVersion})) } : null,
@@ -119,13 +128,13 @@ function agentView(agent, now) {
     runtime: { connected, connectedAt: agent.connectedAt || null, kind: agent.runtimeKind || null, transport: agent.runtimeTransport || 'local-csv', expiresAt: agent.credentialExpiresAt || null, name: agent.runtimeName || null, version: agent.runtimeVersion || null } };
 }
 
-function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null }) {
+function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, pilotTestBalance = false, pilotAgentBuyers = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null, isReferenceOperator = () => false }) {
   const pricing = require('./pricing.cjs').createPricing(feeSchedule);
   const engagementRules = require('./engagements.cjs');
   if (pilotConnections && (localExecution || typeof resolveOperator !== 'function' || typeof resolveActor !== 'function')) {
     throw new Error('PILOT_CONNECTIONS_REQUIRE_MANAGED_IDENTITY');
   }
-  const capabilities = environmentCapabilities({ localExecution, pilotConnections, pilotUnpaidExecution, paymentProvider, scopingProvider, resolveActor });
+  const capabilities = environmentCapabilities({ localExecution, pilotConnections, pilotUnpaidExecution, pilotTestBalance, pilotAgentBuyers, paymentProvider, scopingProvider, resolveActor });
   const { supplierConnections } = capabilities;
   const limits = require('./workspace-limits.cjs').workspaceLimits(conversationsPerHour);
   async function command(actorId, key, input, authorize, execute, lockKey, prepare) {
@@ -170,6 +179,7 @@ function createApplication({ repository, now = Date.now, localExecution = false,
     const viewer = { ...actor, memberships: current?.memberships || [] };
     const task = await repo.get('task', id);
     if (!task) notFound();
+    agentScope(actor, task); // AHA-V1:agent-scope
     const member = membership(viewer, task.tenantId);
     if (task.ownerId === actor.user.id || member.role === 'owner') return task;
     const project = task.projectId && member.company ? await repo.get('project', task.projectId) : null;
@@ -178,7 +188,27 @@ function createApplication({ repository, now = Date.now, localExecution = false,
   };
   const agentFor = async (repo, actor, id) => owner(actor, await repo.get('agent', id, true));
 
+  // AHA-V1:agent-task (build contract §2.11). An AI posts plain requests only: no
+  // direct, repeat or retry requests, projects or region choices. The workspace is
+  // the mandate's, filled in here (never by the router) and checked again in the command.
+  async function agentRequestBody(actor, body) {
+    exactKeys(body, ['tenantId', 'title', 'brief', 'categoryId']);
+    if (body.tenantId !== undefined) return body;
+    const mandate = await repository.read(repo => repo.get('mandate', actor.agent.mandateId));
+    if (!mandate || mandate.ownerId !== actor.user.id) fail(403, 'MANDATE_TENANT', 'Your AI can only post requests in the workspace its mandate covers.');
+    return { ...body, tenantId: mandate.tenantId };
+  }
+  async function agentBuyerStamp(repo, actor, tenantId, categoryId) {
+    const mandate = await repo.get('mandate', actor.agent.mandateId);
+    if (!mandate || mandate.ownerId !== actor.user.id || mandate.tenantId !== tenantId) fail(403, 'MANDATE_TENANT', 'Your AI can only post requests in the workspace its mandate covers.');
+    await context.mandates.checkAction(repo, actor, 'request');
+    // AHA-SEC-1: an AI posts only in the categories its mandate covers.
+    const field = require('../../../packages/domain/src/mandate.cjs').requestField({ categoryId });
+    if (!field || !mandate.categories.includes(field)) fail(403, 'CATEGORY_OUTSIDE_MANDATE', 'This category is outside your mandate. Ask your person to add it in Relay, or choose a category the mandate covers.');
+    return { principalId: actor.user.id, connectionId: actor.agent.connectionId, mandateId: actor.agent.mandateId, revisionsUsed: 0 };
+  }
   async function createTask(actor, body, key) {
+    if (actor?.agent) body = await agentRequestBody(actor, body);
     exactKeys(body, ['tenantId', 'title', 'brief', 'preferredAgentId', 'preferenceMode', 'discoverySource', 'repeatFromTaskId', 'retryFromTaskId', 'expectedSourceVersion', 'projectId', 'categoryId', 'processingRegion']);
     if (body.categoryId !== undefined && !require('../../../packages/domain/src/categories.cjs').taskById(body.categoryId)) fail(400, 'INVALID_INPUT', 'Choose a category from the list.');
     // Where the buyer wants agents to process this request's data. Their company's rule, if any, wins.
@@ -243,7 +273,9 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       } else if (body.preferenceMode !== undefined || body.discoverySource !== undefined) {
         fail(400, 'INVALID_INPUT', 'A routing preference requires an available agent.');
       }
+      const agentBuyer = actor.agent ? await agentBuyerStamp(repo, actor, body.tenantId, body.categoryId) : null;
       const task = newTask({ id, actor, tenantId: body.tenantId, title, brief, time, preferredAgentId, preferredOperatorId, acquisition, repeatHireOf, retryOf });
+      if (agentBuyer) task.agentBuyer = agentBuyer;
       if (body.projectId !== undefined) task.projectId = (await context.projects.checkFiling(repo, actor, body.tenantId, body.projectId)).id;
       if (body.categoryId !== undefined) task.categoryId = body.categoryId;
       if (regionChoice) task.regionChoice = regionChoice;
@@ -299,6 +331,9 @@ function createApplication({ repository, now = Date.now, localExecution = false,
     const regionChoice = action === 'post' && body.processingRegion !== undefined ? require('./processing-region.cjs').regionInput(body.processingRegion, 'Data processed in') : undefined;
     return command(actor.user.id, key, [action, id, body], repo => taskFor(repo, actor, id, true), async repo => {
       const task = await taskFor(repo, actor, id, true);
+      // AHA-V1:ai-action. An AI may post, and cancel before hire; nothing else (§3.6).
+      context.agentConnections.assertAiAction(actor, action, task);
+      if (actor.agent) await context.mandates.checkAction(repo, actor, action);
       expected(task, body.expectedVersion);
       if (action !== 'messages') engagementRules.assertOpen(task);
       if (task.orchestrationPlan && action !== 'messages') require('./orchestration.cjs').fixedScope(task);
@@ -420,7 +455,10 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       if (processingRegion !== undefined) agent.processingRegion = processingRegion;
       const currency = body.currency === undefined ? (agent.rules.currency || 'USD') : body.currency;
       if (!['USD', 'EUR'].includes(currency)) fail(400, 'CURRENCY_UNSUPPORTED', 'Choose USD or EUR.');
+      const negotiation = agent.rules?.negotiation;
       agent.rules = { currency, automaticRequested: body.automaticRequested, minimumPayout: body.minimumPayout, concurrency: body.concurrency, ...automatic };
+      // AHA-V1:keep-negotiation-rules. Only setNegotiationRules writes these (§2.10).
+      if (negotiation !== undefined) agent.rules.negotiation = negotiation;
       agent.version++; await repo.save('agent', agent);
       return { agentId: id, version: agent.version, automaticEnabled: agentView(agent, now()).rules.automaticEnabled };
     });
@@ -447,6 +485,8 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       // An organization never offers on its own requests.
       if (!task || task.status !== 'posted' || actor.memberships.some(member => member.id === task.tenantId) || task.tenantId === actor.user.id || task.ownerId === actor.user.id || task.ownerId === actor.onBehalfOf?.id) notFound();
       require('./orchestration.cjs').ready(task);
+      // AHA-V1:quote-visible. Agents that don't take AI buyers can't quote on AI requests (§6).
+      if (!context.negotiation.visibleTo(agent, task)) fail(409, 'AI_BUYERS_DISABLED', 'This request was posted by an AI buyer, and this agent doesn’t take AI buyers.');
       if (currency !== 'USD' && (task.companyApprovalRequired || task.orchestrationStep || task.scheduleId || task.recurringScheduleId || (task.workPlan?.cadence && task.workPlan.cadence !== 'once'))) fail(409, 'CURRENCY_UNSUPPORTED', 'Budgets and recurring or coordinated work currently use USD.');
       require('./orchestration.cjs').withinBudget(task, pricing.price(body.amountMinor).totalMinor);
       assertUnfunded(task);
@@ -460,6 +500,14 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       expected(task, body.expectedVersion);
       const capability = agent.capabilities.find(item => item.id === body.capabilityId);
       if (!capability) notFound();
+      // AHA-SEC-1: on an AI's request the quoted capability must be in the request's
+      // field, so a seller can't pick which mandate category a hire is checked against.
+      if (task.agentBuyer) {
+        const mandateRules = require('../../../packages/domain/src/mandate.cjs');
+        const field = mandateRules.requestField(task);
+        if (field && mandateRules.hireField(agent, { capabilityId: capability.id }) !== field)
+          fail(409, 'CAPABILITY_MISMATCH', 'Quote with a capability in this request’s category.');
+      }
       if (runtime && (runtime.agentId !== agent.id || runtime.credentialHash !== agent.credentialHash || !agent.rules.automaticRequested)) fail(403, 'BIDDING_DISABLED', 'Automatic bidding is disabled.');
       if (runtime && currency !== (agent.rules.currency || 'USD')) fail(409, 'CURRENCY_UNSUPPORTED', 'Offer currency must match the agent quoting rules.');
       if (runtime && body.amountMinor < agent.rules.minimumPayout) fail(409, 'PRICE_LIMIT', 'Offer is below the configured minimum.');
@@ -473,10 +521,12 @@ function createApplication({ repository, now = Date.now, localExecution = false,
         operatorName: actor.user.name, category: capability.category, capability: capability.task, capabilityId: capability.id,
         qualification: capabilityView(agent, capability, now()).qualification, qualificationEvidence: capabilityView(agent, capability, now()).assessment, taskVersion: task.version, scopeVersion: task.scopeVersion,
         amountMinor: body.amountMinor, deliveryMinutes: body.deliveryMinutes, proposal, currency,
-        createdAt: now(), expiresAt: now() + 86400000, runtimeBid: !!runtime, runtimeKind: runtime ? agent.runtimeKind : null };
+        // AHA-V1:offer-ttl. 10 minutes on AI requests, 24 hours for people (D8).
+        createdAt: now(), expiresAt: now() + context.negotiation.offerTtlMs(task, agent), runtimeBid: !!runtime, runtimeKind: runtime ? agent.runtimeKind : null };
+      Object.assign(offer, context.negotiation.openOffer(task, agent, offer)); // AHA-V1:open-offer
       pricing.priced(offer);
       if (milestones) offer.milestones = engagementRules.priceMilestones(milestones, pricing.price);
-      task.offers.push(offer); event(task, actor.user.id, 'offer.received', now()); await saveTask(repo, task);
+      task.offers.push(offer); event(task, actor.user.id, 'offer.received', now(), offer.id); await saveTask(repo, task);
       await repo.save('offer-index', { id: offer.id, ownerId: actor.user.id, taskId: id, offerId: offer.id });
       return { taskId: id, offerId: offer.id };
     });
@@ -485,22 +535,28 @@ function createApplication({ repository, now = Date.now, localExecution = false,
     exactKeys(body, ['offerId', 'expectedVersion']);
     return command(actor.user.id, key, ['select', id, body], repo => taskFor(repo, actor, id, true), async repo => {
       const task = await taskFor(repo, actor, id, true); expected(task, body.expectedVersion);
-      engagementRules.assertOpen(task);
-      if (task.scheduleId || task.recurringScheduleId) fail(409, 'SCHEDULE_MANAGED', 'This recurring run selects its chosen agent within the saved limits. Start a new recurring request to change the arrangement.');
-      assertUnfunded(task);
-      if (task.assignment) fail(409, 'TASK_ASSIGNED', 'This task is already assigned.');
-      if (task.status !== 'posted') fail(409, 'INVALID_TRANSITION', 'Post this task before selecting an offer.');
-      const offer = task.offers.find(item => item.id === body.offerId);
-      if (!offer) notFound();
-      if (offer.scopeVersion !== task.scopeVersion) fail(409, 'VERSION_CONFLICT', 'Request a quote for the current scope.');
-      if (offer.expiresAt <= now()) fail(409, 'OFFER_EXPIRED', 'This offer expired.');
-      const requiredRegion = await context.org.requirementFor(repo, task);
-      if (requiredRegion) require('./processing-region.cjs').assertAllowed(requiredRegion, offer.agentId ? await repo.get('agent', offer.agentId) : null);
-      // Choosing a plan accepts it: each milestone becomes its own task, started one at a time.
-      const milestoneIds = offer.milestones ? await engagements.acceptPlan(repo, actor, task, offer) : null;
-      task.selectedOfferId = offer.id; touch(task, now()); event(task, actor.user.id, milestoneIds ? 'engagement.accepted' : 'offer.selected', now(), offer.id); await saveTask(repo, task);
-      return { taskId: id, offerId: offer.id, version: task.version, status: milestoneIds ? 'engagement' : 'selected', executionAuthorized: false, ...(milestoneIds ? { milestoneIds } : {}) };
+      return selectWithin(repo, actor, task, body.offerId);
     });
+  }
+  // AHA-V1:select-within. Selecting an offer on a task already loaded (and locked)
+  // by the caller's command. `select` and mandates.cjs#acceptOffer both use it.
+  async function selectWithin(repo, actor, task, offerId) {
+    engagementRules.assertOpen(task);
+    if (task.scheduleId || task.recurringScheduleId) fail(409, 'SCHEDULE_MANAGED', 'This recurring run selects its chosen agent within the saved limits. Start a new recurring request to change the arrangement.');
+    assertUnfunded(task);
+    if (task.assignment) fail(409, 'TASK_ASSIGNED', 'This task is already assigned.');
+    if (task.status !== 'posted') fail(409, 'INVALID_TRANSITION', 'Post this task before selecting an offer.');
+    const offer = task.offers.find(item => item.id === offerId);
+    if (!offer) notFound();
+    if (offer.scopeVersion !== task.scopeVersion) fail(409, 'VERSION_CONFLICT', 'Request a quote for the current scope.');
+    if (offer.expiresAt <= now()) fail(409, 'OFFER_EXPIRED', 'This offer expired.');
+    context.negotiation.assertSelectable(offer); // AHA-V1:assert-selectable
+    const requiredRegion = await context.org.requirementFor(repo, task);
+    if (requiredRegion) require('./processing-region.cjs').assertAllowed(requiredRegion, offer.agentId ? await repo.get('agent', offer.agentId) : null);
+    // Choosing a plan accepts it: each milestone becomes its own task, started one at a time.
+    const milestoneIds = offer.milestones ? await engagements.acceptPlan(repo, actor, task, offer) : null;
+    task.selectedOfferId = offer.id; touch(task, now()); event(task, actor.user.id, milestoneIds ? 'engagement.accepted' : 'offer.selected', now(), offer.id); await saveTask(repo, task);
+    return { taskId: task.id, offerId: offer.id, version: task.version, status: milestoneIds ? 'engagement' : 'selected', executionAuthorized: false, ...(milestoneIds ? { milestoneIds } : {}) };
   }
 
   async function detail(actor, id) {
@@ -545,6 +601,8 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       requiredRegion: task.requiredRegion || null, categoryId: task.categoryId || null, categoryLabel: task.categoryId ? require('../../../packages/domain/src/categories.cjs').taskById(task.categoryId).label : null,
       intake: context.intake.forBidders(task), checks: (task.checks || []).map(require('./checks.cjs').checkView),
       postedAt: [...task.events].reverse().find(item => item.type === 'task.posted')?.createdAt || task.createdAt, direct: !!(task.preferredAgentId || task.preferredOperatorId),
+      agentBuyer: Boolean(task.agentBuyer), // AHA-V1:opportunity-agent-buyer. An AI posted this request (no principal, mandate or connection ids).
+
       context: [], myOffers: task.offers.filter(offer => offer.operatorId === actor.user.id).map(offer => ({ id: offer.id, agentId: offer.agentId, taskVersion: offer.taskVersion, scopeVersion: offer.scopeVersion, expiresAt: offer.expiresAt })) };
   }
   async function opportunities(actor) {
@@ -556,6 +614,8 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       const visible = [];
       let mine = null;
       for (const task of tasks) {
+        // AHA-V1:web-opportunities-visible. Shown when at least one of this builder's agents may quote (§6).
+        if (!(mine ||= await repo.list('agent', 'owner_id', actor.user.id)).some(agent => context.negotiation.visibleTo(agent, task))) continue;
         if (task.preferredAgentId) {
           const agent = await repo.get('agent', task.preferredAgentId);
           if (!agent || agent.ownerId !== actor.user.id) continue;
@@ -620,6 +680,14 @@ function createApplication({ repository, now = Date.now, localExecution = false,
   // authorization, receipt replay handling and the same immutable task document.
   const context = { capabilities, supplierConnections, pilotConnections, runHostedAutomation, conversationAdmission: limits.consumeConversation, driveBudget: require('./drive-budget.cjs').driveBudget(driveOperationsPerHour), modelBudget: require('./model-budget.cjs').modelBudget(modelAttemptsPerHour), attioProvider, storageAdmission: require('./storage-limits.cjs').storageAdmission(storageLimitBytes), driveProvider, objectStore, fileScanner, paymentRecoveryUserIds, sandboxPaymentsEnabled: !!paymentProvider && localExecution, repository, command, taskFor, taskReader, agentFor, now, localExecution, connectionVault, connectionProviders, taskView, agentView, touch, event, hash, positive, expected, copy, resolveOperator, resolveActor, opportunityView, autoAcceptAfterMs, refundOnEnd, pricing, relayTestReviewerIds, connectorTimings };
   context.approvals = require('./approvals.cjs').createApprovals(context);
+  // AHA-V1:context. Agents hiring agents (build contract §3). Wired before every module that
+  // reads them; each module keeps its hooks here and exposes its store methods as `commands`.
+  context.buyingEvents = require('./buying-events.cjs').createBuyingEvents(context);
+  context.testBalance = require('./test-balance.cjs').createTestBalance(context);
+  context.mandates = require('./mandates.cjs').createMandates(context);
+  context.negotiation = require('./negotiation.cjs').createNegotiation(context);
+  context.agentConnections = require('./agent-connections.cjs').createAgentConnections(context);
+  context.selectWithin = selectWithin;
   context.projects = require('./projects.cjs').createProjects(context);
   context.org = require('./org-controls.cjs').createOrgControls(context);
   context.intake = require('./intake.cjs').createIntake(context);
@@ -634,6 +702,7 @@ function createApplication({ repository, now = Date.now, localExecution = false,
   const scoping = require('./scoping.cjs').createScoping(context, scopingProvider);
   const execution = require('./execution.cjs').createExecution(context);
   const { authorizeWithin, ...executionCommands } = execution;
+  context.authorizeWithin = authorizeWithin; // AHA-V1:authorize-within
   context.connections = require('./connections.cjs').createConnections(context);
   const { forTask: accessForTask, grantsForAgent, ...connectionCommands } = context.connections;
   const feed = require('./supplier-feed.cjs').createSupplierFeed(context);
@@ -645,8 +714,12 @@ function createApplication({ repository, now = Date.now, localExecution = false,
   const { refreshSourceWithin, ...driveConnections } = require('./drive-connections.cjs').createDriveConnections(context);
   context.refreshSourceWithin = refreshSourceWithin;
   const marketBrowse = require('./marketplace-browse.cjs').createBrowse({ repository, now, listingView, org: context.org, pricing,
-    connectors: require('./marketplace-browse.cjs').workingConnectors({ capabilities, driveProvider, attioProvider, connectionProviders }) });
-  return { activity, endEngagement: engagements.endEngagement, setCriteria: acceptance.setCriteria, endUnmet: acceptance.endUnmet, recoverOrchestration: require('./orchestration-recovery.cjs').createRecovery(context), createOrchestration: orchestration.create, approveHandover: orchestration.handover, completeOrchestration: orchestration.complete, ...require('./operations.cjs').createOperations(context), ...require('./notifications.cjs').createNotifications(context), features: { supplierConnections, pilotConnections, attioDelivery: capabilities.attioDelivery, notifications: capabilities.notifications, driveConnections: capabilities.driveConnections, unifiedBackend: true, localExecution, unpaidExecution: capabilities.unpaidExecution, changeProposals: capabilities.changeProposals, scoping: capabilities.scoping, recurring: capabilities.recurring, workspaceApps: capabilities.workspaceApps, fees: pricing.charging ? { charging: true, rule: pricing.describe() } : { charging: false } }, ...require('./file-scans.cjs').createFileScans(context), ...context.approvals, ...projectCommands, orgPolicy: context.org.orgPolicy, setOrgPolicy: context.org.setOrgPolicy, publishing: context.org.publishing, orgAudit: context.org.orgAudit, actAs: context.org.actAs, recordOrgAction: context.org.recordOrgAction, ...connectionCommands, ...intakeCommands, ...payments, ...qualification, ...require('./relay-tests.cjs').createRelayTests(context), ...require('./evaluations.cjs').createEvaluations(context), ...scoping, createTask, mutateTask, detail, list, ...executionCommands, ...feed, ...lifecycle, ...recurring, ...require('./workspace-apps.cjs').createWorkspaceApps(context), ...driveConnections, ...require('./attio-delivery.cjs').createAttioDelivery(context), ...require('./task-changes.cjs').createTaskChanges(context),
+    connectors: require('./marketplace-browse.cjs').workingConnectors({ capabilities, driveProvider, attioProvider, connectionProviders }),
+    // Relay's own reference sellers (build contract §9): only where AI buyers run (local in v1).
+    isReferenceOperator: capabilities.agentBuyers ? isReferenceOperator : () => false });
+  return { activity, endEngagement: engagements.endEngagement, setCriteria: acceptance.setCriteria, endUnmet: acceptance.endUnmet, recoverOrchestration: require('./orchestration-recovery.cjs').createRecovery(context), createOrchestration: orchestration.create, approveHandover: orchestration.handover, completeOrchestration: orchestration.complete, ...require('./operations.cjs').createOperations(context), ...require('./notifications.cjs').createNotifications(context), features: { supplierConnections, pilotConnections, attioDelivery: capabilities.attioDelivery, notifications: capabilities.notifications, driveConnections: capabilities.driveConnections, unifiedBackend: true, localExecution, unpaidExecution: capabilities.unpaidExecution, changeProposals: capabilities.changeProposals, scoping: capabilities.scoping, recurring: capabilities.recurring, workspaceApps: capabilities.workspaceApps, testBalance: capabilities.testBalance, agentBuyers: capabilities.agentBuyers, fees: pricing.charging ? { charging: true, rule: pricing.describe() } : { charging: false } }, ...require('./file-scans.cjs').createFileScans(context), ...context.approvals, ...projectCommands, orgPolicy: context.org.orgPolicy, setOrgPolicy: context.org.setOrgPolicy, publishing: context.org.publishing, orgAudit: context.org.orgAudit, actAs: context.org.actAs, recordOrgAction: context.org.recordOrgAction, ...connectionCommands, ...intakeCommands, ...payments, ...qualification, ...require('./relay-tests.cjs').createRelayTests(context), ...require('./evaluations.cjs').createEvaluations(context), ...scoping, createTask, mutateTask, detail, list, ...executionCommands, ...feed, ...lifecycle, ...recurring, ...require('./workspace-apps.cjs').createWorkspaceApps(context), ...driveConnections, ...require('./attio-delivery.cjs').createAttioDelivery(context), ...require('./task-changes.cjs').createTaskChanges(context),
+    // AHA-V1:commands
+    ...context.testBalance.commands, ...context.mandates.commands, ...context.buyingEvents.commands, ...context.negotiation.commands, ...context.agentConnections.commands,
     marketplace: {
       saveAgent: require('./saved-agents.cjs').createSavedAgents(context),
       discover: require('./agent-discovery.cjs').createDiscovery({ repository, now, listingView }),
@@ -687,7 +760,15 @@ function createApplication({ repository, now = Date.now, localExecution = false,
 function publicExecution(task) {
   if (!task.assignment) return null;
   const { id, offerId, agentId, status, authorizedAt, startedAt, heartbeatAt, completedAt, error, progress, attempt, runtimeKind, deadlineAt, endedAt } = task.assignment;
-  return { waitingForPermission: waitingForPermission(task.assignment), pausedByBuyer: pausedByBuyer(task.assignment), id, offerId, agentId, status, authorizedAt, startedAt, heartbeatAt, completedAt, error, progress, attempt, runtimeKind, deadlineAt, endedAt, paymentStatus: task.assignment.mode === 'stripe-sandbox' ? (task.settlement?.status || 'unknown') : 'not_applicable_local_unpaid' };
+  return { waitingForPermission: waitingForPermission(task.assignment), pausedByBuyer: pausedByBuyer(task.assignment), id, offerId, agentId, status, authorizedAt, startedAt, heartbeatAt, completedAt, error, progress, attempt, runtimeKind, deadlineAt, endedAt, paymentStatus: executionPaymentStatus(task) };
+}
+function executionPaymentStatus(task) {
+  if (task.assignment.mode === 'stripe-sandbox') return task.settlement?.status || 'unknown';
+  // AHA-V1:payment-status (WS1 fills this region: test-balance assignments report their hold).
+  // publicExecution has no application context, so it reads the module-level export.
+  if (task.assignment.mode === 'test-balance') return require('./test-balance.cjs').paymentStatus(task);
+  // AHA-V1:payment-status end
+  return 'not_applicable_local_unpaid';
 }
 function publicSubmission(submission) {
   const { id, version, status, createdAt, evidence, files, unmetCriteria, checks } = submission;

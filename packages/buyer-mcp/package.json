@@ -1,0 +1,15 @@
+{
+  "name": "@relay/buyer-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Relay's buyer MCP server: a thin adapter over the buyer operations, stateless Streamable HTTP, JSON responses only.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

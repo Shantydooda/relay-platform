@@ -7,7 +7,7 @@ const { fail, text, exactKeys } = require('../../../packages/contracts/src/input
 const { saveTask } = require('./supplier-feed.cjs');
 const { executionWindowMs } = require('./quote-limits.cjs');
 
-function createLifecycle({ repository, command, taskFor, expected, now, touch, event, localExecution, approvals, refunds = null }) {
+function createLifecycle({ repository, command, taskFor, expected, now, touch, event, localExecution, approvals, mandates, testBalance, refunds = null }) {
   function checkCancel(task) {
     if (!task.assignment || !['queued', 'running', 'buyer_review'].includes(task.assignment.status)) fail(409, 'STATE_CONFLICT', 'Only pending execution or a delivery awaiting review can be cancelled.');
   }
@@ -45,6 +45,8 @@ function createLifecycle({ repository, command, taskFor, expected, now, touch, e
     return command(actor.user.id, key, ['cancel-execution', id, body], repo => taskFor(repo, actor, id, true), async repo => {
       const task = await taskFor(repo, actor, id, true);
       expected(task, body.expectedVersion);
+      // AHA-V1:check-review (E4). An AI can't cancel once a delivery is ready for review.
+      await mandates.checkReview(repo, actor, task, 'cancel');
       checkCancel(task);
       task.assignment.status = 'cancelled';
       task.assignment.cancelledAt = now();
@@ -56,7 +58,8 @@ function createLifecycle({ repository, command, taskFor, expected, now, touch, e
       touch(task, now());
       event(task, actor.user.id, 'execution.cancelled', now());
       await saveTask(repo, task);
-      return { taskId: id, version: task.version, status: 'cancelled', paymentStatus: task.assignment.mode === 'stripe-sandbox' ? task.settlement.status : 'not_applicable_local_unpaid' };
+      const mode = task.assignment.mode;
+      return { taskId: id, version: task.version, status: 'cancelled', paymentStatus: mode === 'stripe-sandbox' ? task.settlement.status : mode === 'test-balance' ? testBalance.paymentStatus(task) : 'not_applicable_local_unpaid' }; // AHA-V1:payment-status
     });
   }
   // Pause and resume are buyer commands on the current assignment. Both are versioned

@@ -28,7 +28,8 @@ function acceptedFor(tasks, operatorId, agentId, capabilityId) {
   return tasks.filter(task => {
     const job = task.assignment;
     const offer = task.offers.find(item => item.id === job?.offerId);
-    return job?.status === 'accepted' && job.operatorId === operatorId &&
+    // Test-money runs are never evidence (build contract §9): they don't count here either.
+    return job?.status === 'accepted' && job.mode !== 'test-balance' && job.operatorId === operatorId &&
       (!agentId || job.agentId === agentId) && (!capabilityId || offer?.capabilityId === capabilityId);
   }).length;
 }

@@ -42,8 +42,16 @@ function createExecution(context) {
   // capability. Funded sandbox work stays local-only; checkStart then reports a
   // missing sandbox connection with its own code.
   function startAllowed(mode) {
-    if (mode === 'stripe-sandbox' ? !localExecution : !context.capabilities.unpaidExecution)
-      fail(403, 'LOCAL_EXECUTION_DISABLED', 'Starting work is not enabled in this environment.');
+    // AHA-V1:test-balance-start. Test-money work needs its own capability (local only in v1).
+    const allowed = mode === 'stripe-sandbox' ? localExecution : mode === 'test-balance' ? context.capabilities.testBalance : context.capabilities.unpaidExecution;
+    if (!allowed) fail(403, 'LOCAL_EXECUTION_DISABLED', 'Starting work is not enabled in this environment.');
+  }
+  // What an assignment's payment looks like to the buyer, in one place.
+  function paymentStatusOf(task) {
+    const mode = task.assignment.mode;
+    if (mode === 'stripe-sandbox') return task.settlement.status;
+    if (mode === 'test-balance') return context.testBalance.paymentStatus(task); // AHA-V1:payment-status
+    return 'not_applicable_local_unpaid';
   }
   async function taskForRuntime(repo, principal, id) {
     const task = await repo.get('task', id, true);
@@ -71,6 +79,7 @@ function createExecution(context) {
       if (task.engagement) require('./engagements.cjs').assertOpen(task);
       if (task.scheduleId || task.recurringScheduleId) fail(409, 'SCHEDULE_MANAGED', 'Recurring inputs are saved snapshots. Start a new recurring request to change them.');
       if (task.assignment || task.status === 'cancelled') fail(409, 'TASK_ASSIGNED', 'Inputs cannot be replaced after authorization.');
+      if (actor.agent) await context.mandates.checkAction(repo, actor, 'input'); // AHA-V1:check-action
       assertUnfunded(task);
       await context.storageAdmission(repo, task.tenantId, bytes.length);
       const artifactId = randomUUID();
@@ -87,7 +96,7 @@ function createExecution(context) {
   }
   async function authorizeLocal(actor, id, body, key) {
     exactKeys(body, ['expectedVersion', 'mode']);
-    if (!['local-unpaid', 'stripe-sandbox'].includes(body.mode)) fail(400, 'INVALID_MODE', 'Explicit unpaid local execution consent is required.');
+    if (!['local-unpaid', 'stripe-sandbox', 'test-balance'].includes(body.mode)) fail(400, 'INVALID_MODE', 'Explicit unpaid local execution consent is required.'); // AHA-V1:test-balance-mode
     startAllowed(body.mode);
     return command(actor.user.id, key, ['authorize-local', id, body], repo => taskFor(repo, actor, id, true), async repo => {
       const task = await taskFor(repo, actor, id, true); expected(task, body.expectedVersion);
@@ -101,7 +110,7 @@ function createExecution(context) {
     if (task.orchestrationStep && mode !== 'local-unpaid') fail(409, 'PLAN_LOCAL_ONLY', 'Orchestration currently supports local unpaid execution only.');
     if (task.workPlan && task.workPlan.cadence !== 'once') fail(409, 'SCHEDULE_REQUIRED', 'Review and enable the recurring schedule. Each run gets its own execution.');
     startAllowed(mode);
-    if (mode === 'local-unpaid') assertUnfunded(task);
+    if (mode === 'local-unpaid' || mode === 'test-balance') assertUnfunded(task); // AHA-V1:test-balance-start
     else {
       if (!context.sandboxPaymentsEnabled) fail(503, 'SANDBOX_NOT_CONNECTED', 'Connect the Stripe sandbox before starting funded test work.');
       const sync = await repo.get('payment-job', `task:${task.id}`);
@@ -130,18 +139,28 @@ function createExecution(context) {
     await context.approvals.requireApproval(repo, actor, task);
     const member = actor.memberships.find(item => item.id === task.tenantId);
     if (member.role !== 'owner' && !task.companyApprovalRequired) fail(403, 'APPROVAL_REQUIRED', 'Corporate execution is not implemented in local unpaid mode.');
+    // AHA-V1:check-start. Funds (E3) and the mandate (E2) for test-money work. Both are
+    // read-only here: detail() runs checkStart in a read-only transaction. The locked,
+    // authoritative checks happen in testBalance.placeHold.
+    if (mode === 'test-balance') {
+      await context.testBalance.checkFunds(repo, actor, task, offer);
+      await context.mandates.checkHire(repo, actor, task, offer);
+    }
     return { offer, agent };
   }
-  async function authorizeWithin(repo, actor, task, mode) {
+  async function authorizeWithin(repo, actor, task, mode, opts = {}) {
     const { offer, agent } = await checkStart(repo, actor, task, mode);
     task.assignment = { id: randomUUID(), agentId: agent.id, operatorId: offer.operatorId, offerId: offer.id,
       status: 'queued', authorizedAt: now(), mode, attempt: 0, progress: 'Waiting for the runtime',
       runtimeKind: agent.runtimeKind, runtimeVersion: agent.runtimeVersion || null, queueDeadlineAt: now() + 120000, deadlineAt: now() + 120000 + executionWindowMs(offer.deliveryMinutes),
       agreement: { ...offer, handoffs: (task.orchestrationStep?.handoffs || []).map(({approvedBy,...item})=>item), title: task.title, brief: task.brief, inputHash: task.input?.sha256 || null, acceptanceCriteria: task.acceptanceCriteria || [], checks: require('./checks.cjs').freeze(task.checks, task) } };
+    // AHA-V1:place-hold. After requireApproval (in checkStart), before the task is saved.
+    // placeHold takes the mandate lock, then the balance lock, and sets assignment.holdId.
+    if (mode === 'test-balance') await context.testBalance.placeHold(repo, actor, task, offer, { approvalId: opts?.approvalId ?? null });
     touch(task, now()); event(task, actor.user.id, 'assignment.authorized_local', now());
     await saveTask(repo, task);
     await repo.save('grant', { id: task.assignment.id, ownerId: offer.operatorId, tenantId: task.tenantId, taskId: task.id, agentId: agent.id });
-    return { taskId: task.id, assignmentId: task.assignment.id, version: task.version, paymentStatus: task.assignment.mode === 'stripe-sandbox' ? task.settlement.status : 'not_applicable_local_unpaid' };
+    return { taskId: task.id, assignmentId: task.assignment.id, version: task.version, paymentStatus: paymentStatusOf(task) };
   }
   async function assignments(principal) {
     return repository.read(async repo => {
@@ -340,6 +359,7 @@ function createExecution(context) {
         const task = await repo.get('task', row.id, true), submission = task?.submissions.at(-1);
         if (task?.assignment?.status !== 'buyer_review' || submission?.status !== 'ready' || submission.createdAt + autoAcceptAfterMs > now()) return 0;
         if (task.assignment.mode === 'stripe-sandbox' || task.settlement) return 0; // money release is not automatic
+        if (task.assignment.mode === 'test-balance') return 0; // AHA-V1:no-auto-release (WS1): test money settles only on a decision
         try { await checkReview(repo, task, 'accept-delivery', submission.id); } catch (error) { if (error.status === 409) return 0; throw error; }
         acceptSubmission(task, submission, 'Accepted automatically: the buyer didn’t respond within the review window.');
         task.assignment.autoAccepted = true;
@@ -354,6 +374,7 @@ function createExecution(context) {
     if (!['accept-delivery', 'request-revision'].includes(action)) fail(400, 'INVALID_INPUT', 'Unknown review action.');
     return command(actor.user.id, key, [action, id, body], repo => taskFor(repo, actor, id, true), async repo => {
       const task = await taskFor(repo, actor, id, true); expected(task, body.expectedVersion);
+      await context.mandates.checkReview(repo, actor, task, action); // AHA-V1:check-review (E4)
       const submission = await checkReview(repo, task, action, body.submissionId);
       if (action === 'accept-delivery') {
         acceptSubmission(task, submission, 'The buyer accepted this delivery.');
@@ -370,7 +391,7 @@ function createExecution(context) {
         task.assignment.deadlineAt = now() + 120000 + executionWindowMs(task.assignment.agreement.deliveryMinutes);
       }
       touch(task, now()); event(task, actor.user.id, action === 'accept-delivery' ? 'delivery.accepted' : 'revision.requested', now()); await saveTask(repo, task);
-      return { taskId: id, version: task.version, status: task.assignment.status, paymentStatus: task.assignment.mode === 'stripe-sandbox' ? task.settlement.status : 'not_applicable_local_unpaid' };
+      return { taskId: id, version: task.version, status: task.assignment.status, paymentStatus: paymentStatusOf(task) };
     });
   }
   // Every human preview or download is recorded for the workspace's audit log.
@@ -384,7 +405,8 @@ function createExecution(context) {
     return repository.read(async repo => {
       const task = await repo.get('task', id);
       if (!task) fail(404, 'NOT_FOUND', 'File not found.');
-      const supplier = task.assignment?.operatorId === actor.user.id;
+      // AHA-V1:agent-scope. An AI actor never takes the supplier path, even when its principal is the operator.
+      const supplier = !actor.agent && task.assignment?.operatorId === actor.user.id;
       if (!supplier) await taskReader(repo, actor, id);
       const submission = task.submissions.find(item => item.id === submissionId);
       const file = submission?.files.find(item => item.id === fileId);
@@ -401,7 +423,7 @@ function createExecution(context) {
     const access = async repo => {
       const task = await repo.get('task', id, true);
       if (!task) fail(404, 'NOT_FOUND', 'File not found.');
-      if (task.assignment?.operatorId !== actor.user.id) await taskFor(repo, actor, id);
+      if (actor.agent || task.assignment?.operatorId !== actor.user.id) await taskFor(repo, actor, id); // AHA-V1:agent-scope
       const submission = task.submissions.find(s => s.id === submissionId);
       const file = submission?.files.find(f => f.id === fileId);
       if (!file) fail(404, 'NOT_FOUND', 'File not found.');

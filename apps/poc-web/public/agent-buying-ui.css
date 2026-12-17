@@ -1,0 +1,183 @@
+/* Agents hiring agents: AI activity, Connect to Claude, mandates, approvals,
+   OAuth consent and the receipt section (build contract §8).
+   Built on the marketplace tokens (--mk-*) and the settings layout (.mk-build),
+   so it reads as part of Relay's light look. No inline styles (CSP).
+   Every control is at least 44px tall and shows a visible keyboard focus ring. */
+
+/* ---- Shared pieces ---------------------------------------------------------- */
+.aib-chip {
+  display: inline-block; vertical-align: middle;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  color: #8a4b00; background: #fff4e0; border: 1px solid #f3d6a6; border-radius: 999px; padding: 2px 8px;
+}
+html[data-appearance='dark'] .aib-chip { color: #ffcf8a; background: #3a2a12; border-color: #5c4421; }
+.aib-amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.aib-test { font-size: 11px; font-weight: 500; color: var(--mk-muted); }
+
+.aib-main h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.aib-main h2, .aib-consent h1 { color: var(--mk-text); }
+.aib-main .mk-section h2 { font-size: 17px; margin: 0 0 12px; }
+.aib-crumbs { margin: 0 0 8px; font-size: 14px; color: var(--mk-muted); }
+
+.aib-card {
+  border: 1px solid var(--mk-border); border-radius: 12px; background: var(--mk-bg);
+  padding: 18px 20px; margin-top: 20px; box-shadow: var(--mk-shadow);
+}
+.aib-card h2 { font-size: 17px; margin: 0 0 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.aib-problem {
+  margin: 16px 0 0; padding: 12px 14px; border-radius: 10px; font-size: 14px;
+  color: #8a2c0d; background: #fff1ec; border: 1px solid #f6c9b8;
+}
+html[data-appearance='dark'] .aib-problem { color: #ffb59c; background: #3a1d14; border-color: #5c2f21; }
+
+.aib-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 44px; box-sizing: border-box; padding: 10px 16px; margin-bottom: 4px; border-radius: 10px;
+  background: var(--mk-accent-soft); color: var(--mk-text); text-decoration: none; font-size: 14px;
+}
+html[data-appearance] body.market-open #app .aib-banner { color: var(--mk-text); text-decoration: none; }
+html[data-appearance] body.market-open #app .aib-banner span { color: var(--mk-accent); font-weight: 600; }
+
+/* Buttons and links that act like buttons: 44px targets, visible focus.
+   The screen class (:is(.aib-main, .aib-consent)) lifts these above the settings
+   layout's generic `.mk-build-main button:not([class*='mk-'])`, which resets min-height. */
+html[data-appearance] body.market-open #app .aib .mk-primary,
+html[data-appearance] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 44px; min-width: 44px; box-sizing: border-box; padding: 10px 16px;
+  font: inherit; font-size: 14px; font-weight: 600; border-radius: 9px; cursor: pointer; text-decoration: none;
+}
+html[data-appearance] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button {
+  color: var(--mk-text); background: var(--mk-bg); border: 1px solid var(--mk-border);
+}
+html[data-appearance] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button:hover:not(:disabled) { border-color: var(--mk-muted); }
+html[data-appearance] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button.mk-danger { color: #c4320a; }
+html[data-appearance='dark'] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button.mk-danger { color: #f97066; }
+html[data-appearance] body.market-open #app .aib :is(.aib-main, .aib-consent) .aib-button:disabled { opacity: 0.6; cursor: progress; }
+html[data-appearance] body.market-open #app .aib :is(a, button, input, summary):focus-visible {
+  outline: 2px solid var(--mk-accent); outline-offset: 2px;
+}
+html[data-appearance] body.market-open #app .aib .mk-build-nav a { min-height: 44px; box-sizing: border-box; }
+
+.aib-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.aib-actions .mk-inline-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ---- States ---------------------------------------------------------------- */
+.aib-state {
+  flex: none; align-self: flex-start; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 3px 10px;
+  color: var(--mk-muted); background: var(--mk-rail); border: 1px solid var(--mk-border);
+}
+.aib-state-active, .aib-state-approved, .aib-state-used { color: var(--mk-good); border-color: currentColor; background: transparent; }
+.aib-state-paused, .aib-state-pending { color: #8a4b00; background: #fff4e0; border-color: #f3d6a6; }
+html[data-appearance='dark'] :is(.aib-state-paused, .aib-state-pending) { color: #ffcf8a; background: #3a2a12; border-color: #5c4421; }
+.aib-state-revoked, .aib-state-declined { color: #c4320a; border-color: currentColor; background: transparent; }
+
+/* ---- Lists of connections, mandates, approvals ---------------------------- */
+.aib-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--mk-row-border); border-radius: 12px; }
+.aib-row { padding: 16px 18px; border-top: 1px solid var(--mk-row-border); min-width: 0; }
+.aib-row:first-child { border-top: 0; }
+.aib-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.aib-row-name { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.aib-row-name .mk-caption { margin: 0; }
+.aib-row-name a { min-height: 24px; }
+
+.aib-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0 0; font-size: 14px; }
+.aib-facts dt { color: var(--mk-muted); }
+.aib-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.aib-recent { margin-top: 12px; }
+
+.aib-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.aib-stat { margin: 0; min-width: 0; }
+.aib-stat dt { font-size: 13px; color: var(--mk-muted); }
+.aib-stat dd { margin: 2px 0 0; }
+.aib-stat dd:first-of-type { font-size: 20px; font-weight: 600; }
+.aib-stat dd.mk-caption { margin-top: 2px; }
+
+.aib-empty h2 { font-size: 17px; color: var(--mk-text); }
+.aib-empty .mk-primary { margin-top: 4px; }
+
+.aib-why { margin: 12px 0 4px; font-size: 14px; font-weight: 600; }
+.aib-reasons { margin: 0; padding-left: 20px; font-size: 14px; }
+
+/* ---- Connect to Claude ----------------------------------------------------- */
+.aib-steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 18px; }
+.aib-steps h2 { font-size: 16px; margin: 0; }
+.aib-steps li { min-width: 0; }
+.aib-command {
+  display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 8px 8px 8px 14px;
+  border: 1px solid var(--mk-border); border-radius: 10px; background: var(--mk-rail); min-width: 0;
+}
+.aib-command code {
+  flex: 1; min-width: 0; font-family: var(--mk-mono); font-size: 13px;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all;
+}
+
+/* ---- Mandate form ---------------------------------------------------------- */
+.aib-form { margin-top: 20px; }
+.aib-form h2 { margin-bottom: 0; }
+.aib-fieldset { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
+.aib-fieldset legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 4px; }
+.mk-form .aib-check, .aib-check {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0;
+  font-size: 15px; font-weight: 400; cursor: pointer;
+}
+.mk-form .aib-check input, .aib-check input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--mk-accent); }
+.mk-form input { min-height: 44px; }
+.aib-form > .mk-caption, .aib-inline-form > .mk-caption { margin-top: 0; }
+
+/* ---- Consent --------------------------------------------------------------- */
+.aib-consent-shell { max-width: 640px; margin: 0 auto; padding: 32px 16px 48px; box-sizing: border-box; }
+.aib-consent { margin-top: 0; padding: 24px; }
+.aib-consent h1 { font-size: 22px; line-height: 1.3; margin: 4px 0 0; overflow-wrap: anywhere; }
+.aib-consent > .mk-caption:first-child { margin: 0; }
+.aib-client code { font-family: var(--mk-mono); font-size: 13px; overflow-wrap: anywhere; }
+.aib-can { margin-top: 16px; font-size: 14px; }
+.aib-can p { margin: 12px 0 4px; }
+.aib-can ul { margin: 0; padding-left: 20px; }
+.aib-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.aib-option { border: 1px solid var(--mk-row-border); border-radius: 10px; padding: 4px 14px; min-width: 0; }
+.aib-option:has(> .aib-check input:checked) { border-color: var(--mk-accent); }
+.aib-option > .aib-check > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.aib-option > .aib-check .mk-caption { margin: 0; }
+.aib-replace { padding: 0 0 8px 30px; }
+.aib-replace .mk-caption { margin: 4px 0 0; }
+.aib-new-mandate { display: none; padding: 0 0 12px; }
+.aib-option:has(> .aib-check input[value='new']:checked) .aib-new-mandate { display: block; }
+.aib-inline-form { margin-top: 0; }
+
+/* ---- Receipt on the request page ----------------------------------------- */
+.aib-receipt h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.aib-timeline { margin-top: 14px; }
+.aib-event .mk-tl-dot { background: var(--mk-rail); border: 1px solid var(--mk-border); }
+.aib-actor-ai .mk-tl-dot { background: var(--mk-accent-soft); border-color: var(--mk-accent); }
+.aib-actor-seller .mk-tl-dot { background: #e9f6ee; border-color: var(--mk-good); }
+.aib-actor-principal .mk-tl-dot { background: var(--mk-ink); border-color: var(--mk-ink); }
+html[data-appearance='dark'] .aib-actor-seller .mk-tl-dot { background: #173323; }
+.aib-ledger { margin-top: 12px; font-size: 14px; }
+.aib-ledger summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--mk-accent); }
+.aib-ledger ul { margin: 0; padding-left: 20px; }
+
+/* ---- Phones ---------------------------------------------------------------- */
+@media (max-width: 760px) {
+  .aib-stats { grid-template-columns: 1fr; gap: 12px; }
+  .aib-row { padding: 14px; }
+  .aib-row-head { flex-direction: column; gap: 6px; }
+  .aib-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .aib-facts dd { margin-bottom: 6px; }
+  .aib-command { flex-direction: column; align-items: stretch; }
+  .aib-consent-shell { padding: 16px 0 32px; }
+  .aib-consent { padding: 18px 16px; border-radius: 0; border-left: 0; border-right: 0; }
+  .aib-actions > :is(.mk-primary, .aib-button) { flex: 1 1 auto; }
+  .aib-amount { white-space: normal; }
+  /* Q16: the four AI tabs wrap instead of scrolling off the right edge. */
+  html[data-appearance] body.market-open #app .aib .mk-build-nav { flex-wrap: wrap; overflow-x: visible; gap: 4px; }
+  html[data-appearance] body.market-open #app .aib .mk-build-nav .mk-menu-label { flex: 1 0 100%; margin: 0 0 2px; }
+}
+/* Q4/Q10: who an event is about, and a link to its request. */
+.aib-event-agent { color: var(--mk-text); }
+.aib-event-link { font-size: 13px; }
+.aib-more { margin-top: 8px; }
+/* Q6: the example prompt and the sample file on Connect to Claude. */
+.aib-prompt { white-space: pre-wrap; word-break: break-word; }
+.aib-receipt-top { margin-top: 0; }
