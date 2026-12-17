@@ -134,6 +134,7 @@ const RelayRequestPage = {
       ${state.reviewStart && typeof startReview === 'function' ? startReview(t) : ''}
       ${typeof RelayIntake === 'object' ? RelayIntake.checkResults(detail) : ''}
       ${typeof RelayExecution === 'object' ? RelayExecution.delivery(t) : ''}${typeof RelayApps === 'object' ? RelayApps.permissionDecisions(t) : ''}
+      ${typeof RelayAgentBuying === 'object' ? RelayAgentBuying.receiptSection(t) : ''}
       ${typeof changeProposalCards === 'function' ? changeProposalCards(t, detail.changeProposals) : ''}${typeof repeatHireCard === 'function' ? repeatHireCard() : ''}${typeof retryCard === 'function' ? retryCard() : ''}
       ${this.messages(detail)}`;
     const own = detail.mine !== false;

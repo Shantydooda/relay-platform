@@ -1,0 +1,9 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Relay buyer agent API",
+    "version": "0.0.0",
+    "description": "The /v1/buyer API an AI uses to buy work on its principal's behalf, under a mandate. Test money only. Draft: paths are filled in by WS4 (docs/specs/Agents-Hiring-Agents-v1-Build-Contract.md §4.1)."
+  },
+  "paths": {}
+}

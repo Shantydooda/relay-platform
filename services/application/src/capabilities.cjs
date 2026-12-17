@@ -37,6 +37,11 @@ function environmentCapabilities({ localExecution = false, pilotConnections = fa
     driveConnections: localIdentity,
     attioDelivery: localIdentity,
     scoping: !!scopingProvider,
+    // AHA-V1:capabilities. Agents hiring agents (docs/specs/Agents-Hiring-Agents-v1.md):
+    // a test-money balance with holds, and AI buyers acting under a mandate. Local
+    // only until the founder approves pilot enablement (build contract §11).
+    testBalance: localExecution,
+    agentBuyers: localExecution,
   });
 }
 

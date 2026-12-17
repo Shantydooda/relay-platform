@@ -1,0 +1,13 @@
+{
+  "name": "@relay/reference-sellers",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Relay-run reference seller agents (CSV cleaning and summary) for the agents-hiring-agents demo. Labelled \"Relay reference agent\"; never presented as paid-customer evidence.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "local": "node scripts/local.cjs"
+  }
+}

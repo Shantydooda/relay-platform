@@ -35,6 +35,8 @@ const RelayMarketplace = {
     if (doc && this.DOCS.some(item => item.slug === doc)) return { page: 'docs', id: doc };
     const integrations = typeof RelayIntegrations === 'object' ? RelayIntegrations.parse(pathname) : null;
     if (integrations) return integrations;
+    const agentBuying = typeof RelayAgentBuying === 'object' ? RelayAgentBuying.parse(pathname) : null; // AHA-V1:route
+    if (agentBuying) return agentBuying;
     const org = typeof RelayOrg === 'object' ? RelayOrg.parse(pathname) : null;
     if (org) return org;
     const build = typeof RelayBuild === 'object' ? RelayBuild.parse(pathname) : null;
@@ -46,6 +48,7 @@ const RelayMarketplace = {
     target.agentPageId = null;
     if (typeof RelayBuild === 'object' && RelayBuild.apply(route, target)) return null;
     if (typeof RelayIntegrations === 'object' && RelayIntegrations.apply(route, target)) return null;
+    if (typeof RelayAgentBuying === 'object' && RelayAgentBuying.apply(route, target)) return null; // AHA-V1:route
     if (typeof RelayOrg === 'object' && RelayOrg.apply(route, target)) return null;
     if (route.page === 'task' && target.detail?.task.id !== route.id) target.requestTab = 'request';
     if (target.buyerTab === 'org' || target.buyerTab === 'enterprise') target.projectId = null;
@@ -67,6 +70,8 @@ const RelayMarketplace = {
     if (current.buyerTab === 'evidence') return `/docs/${current.docPage || 'evidence'}`;
     const integrations = typeof RelayIntegrations === 'object' ? RelayIntegrations.path(current) : null;
     if (integrations) return integrations;
+    const agentBuying = typeof RelayAgentBuying === 'object' ? RelayAgentBuying.path(current) : null; // AHA-V1:route
+    if (agentBuying) return agentBuying;
     const org = typeof RelayOrg === 'object' ? RelayOrg.path(current) : null;
     if (org) return org;
     return '/';
@@ -119,6 +124,7 @@ const RelayMarketplace = {
     if (buyer && target.buyerTab === 'evidence' && target.docPage === 'evaluations') target.evaluationSuites = await api('/api/evaluations').catch(() => null);
     if (buyer && typeof RelayOrg === 'object') await RelayOrg.load(target);
     if (buyer && typeof RelayIntegrations === 'object') await RelayIntegrations.load(target);
+    if (buyer && typeof RelayAgentBuying === 'object') await RelayAgentBuying.load(target); // AHA-V1:route
     target.agentPage = null;
     if (target.agentPageId && (!buyer || target.buyerTab === 'market')) {
       try { target.agentPage = (await api('/api/agent-market/' + target.agentPageId)).agent; }
@@ -205,6 +211,7 @@ const RelayMarketplace = {
             ${companies.length ? `<span class="mk-menu-label">Organizations</span>${companies.map(m => `<a href="/org/${escape(m.id)}" data-route>${escape(m.name)}</a>`).join('')}<a href="/enterprise" data-route>Relay for organizations</a>` : ''}
             ${more.map(([id, label]) => `<button data-action="buyer-nav" data-tab="${id}">${label}</button>`).join('')}
             <a href="/settings/integrations" data-route>Integrations</a>
+            ${state.features?.agentBuyers ? '<a href="/ai" data-route>AI</a>' : ''}
             ${state.payments?.recoveryAccess ? '<button data-action="recovery-open">Payment recovery</button>' : ''}${state.relayTestReviewer?.[state.account?.user?.id] ? '<a href="/build/tests" data-route>Review Relay tests</a>' : ''}
             <button data-action="toggle-appearance" aria-pressed="${globalThis.document?.documentElement?.dataset.appearance !== 'light'}">Dark mode</button>
             <button data-action="logout">Sign out</button></div></details>
