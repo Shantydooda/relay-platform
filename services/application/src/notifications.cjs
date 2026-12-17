@@ -38,6 +38,7 @@ const labels = {
   'approval.approved': 'Budget was approved',
   'approval.declined': 'Budget was declined',
   'schedule.run_created': 'A scheduled run was created',
+  'mandate.approval_requested': 'Your AI is asking you to approve a hire',
 };
 const supplierTypes = new Set([
   'portfolio.approve', 'portfolio.decline', 'portfolio.revoke',

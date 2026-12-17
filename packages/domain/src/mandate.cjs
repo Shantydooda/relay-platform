@@ -62,17 +62,145 @@ function hireFingerprint(task, offer) {
   return createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
 }
 
-// ---- WS2 fills these in (section 3.2) ---------------------------------------
-function notImplemented(name) {
-  const error = new Error(`${name} is not implemented yet (WS2).`);
-  error.code = 'NOT_IMPLEMENTED';
-  throw error;
-}
-// validateMandate(body, now) → normalized mandate fields, or throws INVALID_INPUT.
-function validateMandate() { return notImplemented('validateMandate'); }
-// evaluateHire(mandate, usage, agent, offer) → { allowed, reasons: ['PER_HIRE_CAP'|'MANDATE_REMAINING'|'CATEGORY'] }.
-function evaluateHire() { return notImplemented('evaluateHire'); }
-// evaluateReview(mandate, task, action) → { allowed, code }.
-function evaluateReview() { return notImplemented('evaluateReview'); }
+// ---- WS2: limits, hire and review rules (section 2.4, 3.2, 7) ---------------
+const { FIELDS } = require('./categories.cjs');
 
-module.exports = { hireField, hireFingerprint, hireTerms, FINGERPRINT_FIELDS, validateMandate, evaluateHire, evaluateReview };
+const MANDATE_LIMIT_MINOR = 10000000;          // §2.4: totals and caps up to $100,000.
+const MIN_EXPIRY_MS = 3600000;                 // a mandate lasts at least an hour…
+const MAX_EXPIRY_MS = 90 * 86400000;           // …and at most 90 days.
+const APPROVAL_TTL_MS = 86400000;              // an out-of-mandate approval lasts 24 hours (D4).
+const MAX_AI_REVISIONS = 1;                    // P0-7: the AI may request one revision per job.
+const ACCEPT_BY = Object.freeze(['ai', 'principal']);
+const HIRE_REASONS = Object.freeze(['PER_HIRE_CAP', 'MANDATE_REMAINING', 'CATEGORY']);
+const MANDATE_FIELDS = Object.freeze(['name', 'totalMinor', 'perHireCapMinor', 'categories', 'expiresAt', 'acceptBy', 'revisionsWithoutAsking']);
+const FIELD_IDS = Object.freeze(FIELDS.map(field => field.id));
+
+// Rule failures carry an HTTP-style status and code; the application turns them
+// into its own errors. This module never imports transport code.
+class MandateRuleError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const invalid = message => { throw new MandateRuleError(400, 'INVALID_INPUT', message); };
+
+function wholeMinor(value, label) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > MANDATE_LIMIT_MINOR) invalid(`${label} must be a whole number of cents from 1 to ${MANDATE_LIMIT_MINOR}.`);
+  return value;
+}
+function mandateName(value) {
+  if (typeof value !== 'string' || value.includes('\0') || value.trim().length < 1 || value.trim().length > 80) invalid('Name must contain 1–80 characters.');
+  return value.trim();
+}
+function mandateCategories(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > FIELD_IDS.length) invalid('Choose at least one category.');
+  const unique = [...new Set(value)];
+  // FIELD ids only (D14): never a task id, never "other".
+  if (unique.length !== value.length || unique.some(id => !FIELD_IDS.includes(id))) invalid('Categories must be listed fields, each once.');
+  return FIELD_IDS.filter(id => unique.includes(id));
+}
+function mandateExpiry(value, now) {
+  if (!Number.isSafeInteger(value) || value < now + MIN_EXPIRY_MS || value > now + MAX_EXPIRY_MS) invalid('The mandate must end between one hour and 90 days from now.');
+  return value;
+}
+
+// validateMandate(body, now, current?) → the normalized limits. With `current`,
+// `body` is a partial edit: fields it leaves out keep their current values, and
+// an unchanged expiry is not re-checked against the 1-hour minimum.
+function validateMandate(body, now, current = null) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('Mandate fields are required.');
+  if (!Number.isSafeInteger(now)) throw new TypeError('validateMandate needs the current time.');
+  const has = field => body[field] !== undefined;
+  if (!current) for (const field of MANDATE_FIELDS) if (!has(field)) invalid(`${field} is required.`);
+  const next = {
+    name: has('name') ? mandateName(body.name) : current.name,
+    totalMinor: has('totalMinor') ? wholeMinor(body.totalMinor, 'Total budget') : current.totalMinor,
+    perHireCapMinor: has('perHireCapMinor') ? wholeMinor(body.perHireCapMinor, 'Per-hire cap') : current.perHireCapMinor,
+    categories: has('categories') ? mandateCategories(body.categories) : [...current.categories],
+    expiresAt: has('expiresAt') ? mandateExpiry(body.expiresAt, now) : current.expiresAt,
+    acceptBy: has('acceptBy') ? body.acceptBy : current.acceptBy,
+    revisionsWithoutAsking: has('revisionsWithoutAsking') ? body.revisionsWithoutAsking : current.revisionsWithoutAsking,
+  };
+  if (!ACCEPT_BY.includes(next.acceptBy)) invalid('Choose who accepts deliveries: your AI or you.');
+  if (typeof next.revisionsWithoutAsking !== 'boolean') invalid('Say whether your AI may ask for revisions without asking you.');
+  if (next.perHireCapMinor > next.totalMinor) invalid('The per-hire cap can’t be more than the total budget.');
+  return next;
+}
+
+// The state a mandate is in now. `expired` is derived, never stored (§2.4).
+function mandateState(mandate, now) {
+  if (!mandate || mandate.status === 'revoked') return 'revoked';
+  if (mandate.status === 'paused') return 'paused';
+  if (!(mandate.expiresAt > now)) return 'expired';
+  return 'active';
+}
+// Hard stops: never approvable (§2.5).
+const STATE_CODES = Object.freeze({ paused: 'MANDATE_PAUSED', revoked: 'MANDATE_REVOKED', expired: 'MANDATE_EXPIRED' });
+const STATE_MESSAGES = Object.freeze({
+  paused: 'Your person paused this mandate. Ask them to resume it in Relay.',
+  revoked: 'Your person revoked this mandate. Ask them for a new one in Relay.',
+  expired: 'This mandate has expired. Ask your person to extend it in Relay.',
+});
+function stateRefusal(mandate, now) {
+  const state = mandateState(mandate, now);
+  return state === 'active' ? null : { code: STATE_CODES[state], message: STATE_MESSAGES[state], state };
+}
+
+// Money used under a mandate: every hold that is held or settled (D6).
+function usedMinor(usage) { return (usage?.heldMinor || 0) + (usage?.settledMinor || 0); }
+function remainingMinor(mandate, usage) { return Math.max(0, mandate.totalMinor - usedMinor(usage)); }
+// What a hire costs the principal: the buyer total (price plus any fee).
+function hireAmount(offer) { return offer?.totalMinor ?? offer?.amountMinor; }
+
+// evaluateHire(mandate, usage, agent, offer) → { allowed, reasons }. Limits only:
+// the mandate's state is a hard stop the caller checks first (stateRefusal).
+// Every reason is approvable by the principal; none overrides the balance.
+function evaluateHire(mandate, usage, agent, offer) {
+  const amount = hireAmount(offer);
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new TypeError('A hire needs a priced offer.');
+  const field = hireField(agent, offer);
+  const reasons = [];
+  if (!field || !mandate.categories.includes(field)) reasons.push('CATEGORY');
+  if (amount > mandate.perHireCapMinor) reasons.push('PER_HIRE_CAP');
+  if (amount > mandate.totalMinor - usedMinor(usage)) reasons.push('MANDATE_REMAINING');
+  return { allowed: reasons.length === 0, reasons: HIRE_REASONS.filter(reason => reasons.includes(reason)), amountMinor: amount, field };
+}
+
+// A ready submission: delivered and not yet decided.
+function readySubmission(task) {
+  const submission = task?.submissions?.at(-1);
+  return task?.assignment?.status === 'buyer_review' && submission?.status === 'ready';
+}
+
+// evaluateReview(mandate, task, action, now) → { allowed, code, message } for an
+// AI deciding on delivery (E4). `action`: accept-delivery, request-revision, cancel.
+function evaluateReview(mandate, task, action, now) {
+  const refusal = stateRefusal(mandate, now);
+  if (refusal) return { allowed: false, code: refusal.code, message: refusal.message };
+  if (action === 'accept-delivery' && mandate.acceptBy !== 'ai') {
+    return { allowed: false, code: 'PRINCIPAL_MUST_ACCEPT', message: 'Your person accepts deliveries under this mandate. They decide this in Relay.' };
+  }
+  if (action === 'request-revision' && (!mandate.revisionsWithoutAsking || (task.agentBuyer?.revisionsUsed || 0) >= MAX_AI_REVISIONS)) {
+    return { allowed: false, code: 'PRINCIPAL_MUST_DECIDE', message: 'Your person decides on further revisions. They decide this in Relay.' };
+  }
+  // An AI can't take the delivery and then cancel to get the hold back.
+  if (action === 'cancel' && readySubmission(task)) {
+    return { allowed: false, code: 'PRINCIPAL_MUST_DECIDE', message: 'A delivery is ready for review. Your person decides this in Relay.' };
+  }
+  return { allowed: true, code: null, message: null };
+}
+
+// The status of an out-of-mandate approval now, against the hire's current
+// fingerprint (D4, §2.5). Pending and approved approvals go stale when the terms
+// change and expire after 24 hours; decided, used and stale ones stay as stored.
+function approvalStatus(approval, fingerprint, now) {
+  if (!['pending', 'approved'].includes(approval.status)) return approval.status;
+  if (!(approval.expiresAt > now)) return 'expired';
+  if (fingerprint !== approval.fingerprint) return 'stale';
+  return approval.status;
+}
+
+module.exports = {
+  hireField, hireFingerprint, hireTerms, FINGERPRINT_FIELDS,
+  validateMandate, evaluateHire, evaluateReview, mandateState, stateRefusal, approvalStatus,
+  usedMinor, remainingMinor, hireAmount, readySubmission, MandateRuleError,
+  MANDATE_LIMIT_MINOR, MIN_EXPIRY_MS, MAX_EXPIRY_MS, APPROVAL_TTL_MS, MAX_AI_REVISIONS, ACCEPT_BY, HIRE_REASONS, MANDATE_FIELDS, FIELD_IDS,
+};
