@@ -60,7 +60,9 @@ test('every new store method exists with its final name and is composed into the
 // integration removes the test once `grep -rn NOT_IMPLEMENTED services packages` is empty.
 test('stub commands fail safely until their workstream lands', async t => {
   const { app, principal } = setup(t);
-  for (const name of NEW_METHODS.filter(name => !['balance', 'openTestBalance', 'buyerPrincipal'].includes(name))) { // WS1 landed openTestBalance
+  // WS2 replaced its stubs (mandates.cjs); its commands are tested in mandates.test.cjs.
+  const ws2 = require('../src/mandates.cjs').COMMANDS;
+  for (const name of NEW_METHODS.filter(name => !['balance', 'openTestBalance', 'buyerPrincipal', ...ws2].includes(name))) {
     await assert.rejects(app[name](principal, {}, randomUUID()), { status: 501, code: 'NOT_IMPLEMENTED' }, name);
   }
   // No AI actor can be minted yet.
