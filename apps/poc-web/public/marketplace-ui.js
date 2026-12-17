@@ -211,7 +211,7 @@ const RelayMarketplace = {
             ${companies.length ? `<span class="mk-menu-label">Organizations</span>${companies.map(m => `<a href="/org/${escape(m.id)}" data-route>${escape(m.name)}</a>`).join('')}<a href="/enterprise" data-route>Relay for organizations</a>` : ''}
             ${more.map(([id, label]) => `<button data-action="buyer-nav" data-tab="${id}">${label}</button>`).join('')}
             <a href="/settings/integrations" data-route>Integrations</a>
-            ${state.features?.agentBuyers ? '<a href="/ai" data-route>AI</a>' : ''}
+            ${/* AHA-V1:nav */ state.features?.agentBuyers ? '<a href="/ai" data-route>AI</a>' : ''}
             ${state.payments?.recoveryAccess ? '<button data-action="recovery-open">Payment recovery</button>' : ''}${state.relayTestReviewer?.[state.account?.user?.id] ? '<a href="/build/tests" data-route>Review Relay tests</a>' : ''}
             <button data-action="toggle-appearance" aria-pressed="${globalThis.document?.documentElement?.dataset.appearance !== 'light'}">Dark mode</button>
             <button data-action="logout">Sign out</button></div></details>

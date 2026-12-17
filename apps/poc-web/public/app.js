@@ -145,7 +145,7 @@ function header() {
     : (state.detail ? (state.detail.task.status === 'draft' ? 'request' : 'tasks') : state.buyerTab || 'request');
   const nav = builderSide
     ? [['dashboard', 'Dashboard'], ['agents', 'Agents'], ['opportunities', 'Opportunities'], ['work', 'Tasks'], ['earnings', 'Earnings'], ['settings', 'Settings']]
-    : [['request', 'New chat'], ['tasks', 'Work'], ['activity', 'Activity'], ['market', 'Agents'], ...(state.features?.agentBuyers ? [['ai', 'AI']] : []), ...(state.features?.workspaceApps ? [['apps', 'Apps']] : []), ...(state.features?.recurring ? [['scheduled', 'Scheduled work']] : []), ['business', 'Business workspace'], ['billing', 'History & spend'], ['tools', 'Connected tools']];
+    : [['request', 'New chat'], ['tasks', 'Work'], ['activity', 'Activity'], ['market', 'Agents'], /* AHA-V1:nav */ ...(state.features?.agentBuyers ? [['ai', 'AI']] : []), ...(state.features?.workspaceApps ? [['apps', 'Apps']] : []), ...(state.features?.recurring ? [['scheduled', 'Scheduled work']] : []), ['business', 'Business workspace'], ['billing', 'History & spend'], ['tools', 'Connected tools']];
   const isMobileNavigation = globalThis.matchMedia?.('(max-width: 760px)').matches;
   const navigationOpen = !isMobileNavigation || (root.querySelector('.workspace-navigation')?.open ?? false);
   const recent = builderSide ? [] : [...state.tasks].filter(task => !task.orchestrationStep?.supersededBy)

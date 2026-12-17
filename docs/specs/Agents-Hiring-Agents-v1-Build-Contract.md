@@ -877,6 +877,20 @@ This is separate and needs explicit approval: CLAUDE.md §2, and the spec's open
 | Release gate: partners on the hosted pilot (P0-1) | This build delivers a verified **localhost** demo; hosted enablement is section 11 and a founder decision | Pilot config is frozen for this phase (CLAUDE.md §2) |
 | Seller-generated activity as evidence | Test-money outcomes excluded from verified counts and shown separately; reference agents labelled "Relay reference agent" | CLAUDE.md §1: sandbox evidence is labelled and never presented as proof |
 
+### 13.1 WS0 implementation notes (contract-level, no product change)
+
+Recorded by WS0 (17 Dec 2026). None of these changes the spec's behaviour; they tighten or clarify the layout above.
+
+| Contract says | WS0 does | Reason |
+| --- | --- | --- |
+| §4.4 items 2–3: add `/oauth/authorize` to `publicNavigation` and the `/ai…` pages to `appRoute` | Both are also gated on `store.features.agentBuyers`, so a Relay without the capability (the pilot today) serves none of them (404, and a cross-site navigation stays 403) | Fail closed while the pilot is off (§11) |
+| §2.11: `createTask` stamps `agentBuyer` and checks the tenant | For an AI actor, `createTask` also accepts only `tenantId`, `title`, `brief`, `categoryId` (no direct, repeat or retry requests, projects or region choices; `INVALID_FIELDS` otherwise), and defaults the tenant to the mandate's before the in-transaction `MANDATE_TENANT` check | Commission it only (§0.1); the router never fills the tenant |
+| E1: `checkAction` from buyer-api, `acceptOffer`, `counterOffer`, `checkReview` | Also called for AI actors in `createTask` (kind `request`), `addInput` (`input`) and `mutateTask` (the action name) | Defence in depth: pause and revoke stop every AI write in the application, not only in the router. A no-op stub until WS2 |
+| §3.6: `mutateTask` first line calls `assertAiAction` | Called right after `taskFor` inside the command, so a task outside the AI's scope is 404 before any 403 | D13: no existence leak |
+| D13 lists `buyer`, `taskFor`, `taskReader` | Also: `download` and `scanFile` never take the supplier path for an AI actor, even when its principal is the task's operator | Otherwise a builder's own AI could read deliveries through the supplier branch |
+| WS0 package skeletons: package.json and an empty test dir | Each also has one interface stub: `packages/buyer-mcp/src/server.cjs#createMcpHandler` and `services/reference-sellers/src/seller.cjs#createReferenceSeller`, plus a package test that it adds no third-party runtime dependency | Fixes the interfaces WS5 and WS3 build against |
+| WS0 acceptance tests | Adds `services/application/test/agent-buying-hooks.test.cjs` (both adapters): every WS0 call site reaches its hook with the contract's arguments on a real test-balance run; `agent-buying-foundation.test.cjs` (store methods, stubs, allowlist names, capabilities, `configure` keeps `rules.negotiation`); `services/poc-api/test/agent-buying-mounts.test.cjs`; `services/staging-api/test/agent-buyers-managed.test.cjs` | WS1–WS3 implement hooks behind call sites they never edit; this proves the call sites |
+
 ## 14. Engineering review decisions (revision 2)
 
 Every blocking and important point from the review is fixed in the body above. Where it lives:
