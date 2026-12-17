@@ -110,14 +110,14 @@ node packages/buyer-mcp/scripts/demo-client.cjs --origin http://127.0.0.1:4180 -
 
 Without `--token`, it signs up a fresh local account and opens its test balance. It creates a mandate ($100 total, $25 per hire, data research, the AI accepts), then runs the full OAuth flow: discovery from the 401, dynamic registration with a loopback redirect, PKCE S256, consent, then following the redirect to its own listener with `state` and `iss` checked, and the code exchange. Options: `--scenario smoke|happy|walk-away|over-cap|all`, `--token rba_…`, `--email/--password` (an existing account), `--csv <file>` (your own spreadsheet), `--wait <seconds>`. In code: `runDemo({ origin, token, scenario })`.
 
-| Scenario | Story (contract integration step) | Needs beyond WS0, WS4 and WS5 |
-| --- | --- | --- |
-| `smoke` | `initialize` → `tools/list` → `get_mandate` → `search_agents` → `request_quotes` with `csv_text` → `get_job` → `list_offers` → `cancel_job` | Nothing. `get_mandate` answers once WS2 lands; until then the run notes it and continues |
-| `happy` | Step 3: two quotes, a counter at about ⅔ of the dearer one, the seller's answer, hire within the cap, poll to delivery, read the cleaned CSV as untrusted data, accept | WS1 (hold), WS2 (`acceptOffer`, `checkReview`), WS3 (reference sellers, negotiation), and integration adding `acceptAiBuyers`/`reference` to browse rows (`search_agents`) |
-| `walk-away` | Step 4: counter the dearer seller at $10 with no `request_key` until refused or out of rounds, then hire the other seller | WS1, WS2, WS3 |
-| `over-cap` | Step 5: a summary (`market-research`) from the $40 Summarizer → `needs_approval` → the person approves in Relay → hired | WS1, WS2 (approvals), WS3 |
+| Scenario | Story (contract integration step) |
+| --- | --- |
+| `smoke` | `initialize` → `tools/list` → `get_mandate` → `search_agents` → `request_quotes` with `csv_text` → `get_job` → `list_offers` → `cancel_job` |
+| `happy` | Step 3: two quotes, a counter at about ⅔ of the dearer one, the seller's answer, hire within the cap, poll to delivery, wait for Relay's malware check, read the cleaned CSV as untrusted data, accept |
+| `walk-away` | Step 4: counter the dearer seller at $10 with no `request_key` until it declines or rounds run out, then hire the other seller |
+| `over-cap` | Step 5: a summary (`market-research`) from the $40 Summarizer → `needs_approval` → the person approves in Relay → hired |
 
-A scenario whose dependency hasn't landed stops as **blocked** and names the workstream: a `NOT_IMPLEMENTED` answer, or nothing arriving within `--wait`. It never reports a pass it didn't see. On the WS5 branch (WS1–WS3 still stubs), `smoke` completes and the others report `blocked (needs WS3 …)`. The CLI's person set-up stops at `POST /api/balance/open` (WS1) or `POST /api/mandates` (WS2) until those routes exist.
+A scenario completes or fails with its reason (a refusal it didn't expect, or nothing arriving within `--wait`); it never reports a pass it didn't see. With `npm run start:local` and `npm run sellers:local` running, all four complete (verified 17 Dec 2026 on port 4290). Without ClamAV, `start:local` keeps deliveries quarantined (docs/Object-Storage.md), so `happy`, `walk-away` and `over-cap` wait at the malware check until `--wait` runs out: install ClamAV, as on the founder's Mac.
 
 ## Tests
 
@@ -126,7 +126,7 @@ A scenario whose dependency hasn't landed stops as **blocked** and names the wor
 | `packages/buyer-mcp/test/protocol.test.cjs` | Version negotiation, notifications and responses get no answer, `ping`, parse errors, batches refused, unknown methods and tools |
 | `packages/buyer-mcp/test/tools.test.cjs` | 13 tools ↔ 13 operations (table test); input and output schemas compile as JSON Schema 2020-12 (strict Ajv); annotations; only write tools take `request_key`; bad arguments never reach an operation; mandate states as `isError` with `nextStep`, while `get_mandate` answers; application errors as `isError`; results and refusals satisfy `outputSchema`; seller text wrapped and never in the summary item; D11 keys through MCP; `TIMEOUT` |
 | `packages/buyer-mcp/test/sdk-conformance.test.cjs` | **Mandatory.** The official `@modelcontextprotocol/sdk` client (devDependency of this package only) against a real local server on port 4270: discovery from the 401 → registration → PKCE → consent → `finishAuth` → `initialize` (and its optional GET, a 405) → `tools/list` → `tools/call` with output-schema validation → an `isError` refusal |
-| `packages/buyer-mcp/test/demo-client.test.cjs` | The smoke scenario completes on a real server; the story scenarios report `blocked` with the right workstream; the CLI set-up names WS1 |
+| `packages/buyer-mcp/test/demo-client.test.cjs` | All four scenarios complete against a real server with the reference sellers running; the CLI set-up opens the $200 test balance and creates the mandate |
 | `packages/buyer-mcp/test/stdio-bridge.test.cjs` | Loopback login with PKCE, credentials saved 0600, forwarding, notifications, refresh before expiry with rotation, "run login" after a disconnect, the real process over stdio, loopback-only origins |
 | `packages/buyer-mcp/test/package.test.cjs` | No runtime dependencies; only the SDK as a dev dependency |
 | `services/poc-api/test/mcp-http.test.cjs` | Over HTTP with the real store (ports 4269, 4271, 4272): 401 + `WWW-Authenticate` without or with a revoked token, on every method; 405; 403 for a foreign Origin; 202; 400 and 415; paused, revoked and expired mandates as `isError` on HTTP 200 and restored on resume; 300 KB `csv_text` passes the body limit; `request_key` replays; no key means two requests; `IDEMPOTENCY_CONFLICT`; 413 above 400 000 bytes; every response well under 10 s |

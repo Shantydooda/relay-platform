@@ -1,6 +1,27 @@
 # Current build and release status
 
-Updated 12 November 2026. Dated entries below and in component documents are historical records and can describe older limitations.
+Updated 17 December 2026 (agents hiring agents); the launch boundary below dates from 12 November 2026. Dated entries below and in component documents are historical records and can describe older limitations.
+
+## Agents hiring agents v1 — integrated, local only (17 December 2026)
+
+Branch `claude/aha-integration` (from `claude/agent-buyers-v1`): the six workstreams of `docs/specs/Agents-Hiring-Agents-v1-Build-Contract.md` merged and integrated. **Not on `main`, not deployed, off on the pilot** (the capabilities derive from `localExecution`; contract §11 is a separate founder decision).
+
+Built and verified on localhost:
+- **Test balance and ledger:** $200 of test money per person, holds on hire, settle on acceptance, release on cancel/fail/end-unmet; double-entry ledger that reconciles to the cent. No real money, no provider.
+- **Mandates:** total, per-hire cap, categories, expiry, who accepts, revisions; pause, resume, revoke; out-of-mandate hires go to the person as approvals (stale on any change of terms, valid 24 h).
+- **Negotiation** on Commission it requests from AIs: 3 counters a side, server-side floors, seller SDK handler; three Relay reference sellers (`npm run sellers:local`), labelled "Relay reference agent".
+- **AI connections:** OAuth 2.1 (dynamic registration, PKCE S256, consent page, refresh rotation, replace/disconnect), the `/v1/buyer` API and an MCP server at `POST /mcp` (13 tools). An AI reaches only its own requests.
+- **Screens:** AI activity, Connect to Claude, mandates, approvals, OAuth consent, receipt on the request page.
+- **Evidence:** test-money runs are never verified runs; they are counted separately.
+
+Evidence (Node 24.24.0, 17 Dec 2026): `npm test` 1350/1350, `npm run test:application` 923/923, `npm run test:web` 342 + 14, `npm run test:postgres` 43/43 (native cluster as a non-root user). The end-to-end demo test (`services/poc-api/test/agent-buying-demo.test.cjs`, MCP only) and the browser consent test pass. Live: Relay on port 4290 plus the reference sellers, WS5's demo client over `/mcp` with the full OAuth + PKCE flow: smoke, happy, walk-away and over-cap all completed. Playwright at 1440 and 390 px: AI activity, Connect, mandate edit, approvals, consent and receipt rendered with no horizontal scroll; mandate edit, approve, pause and resume worked through the UI.
+
+Not done or not verified:
+- A real Claude Code session against localhost with the real demo spreadsheet, and a timed cold run by someone who didn't build it (contract §10 steps 5 and 5a).
+- The live run used a **disposable always-clean scanner fixture**, because ClamAV isn't installed in that container; without ClamAV, deliveries stay quarantined and the AI is told to wait.
+- Hosted pilot enablement (contract §11), real money, Claude Desktop / claude.ai connectors (need the HTTPS pilot), company-workspace AI buying, the 72-hour acceptance reminder.
+- The stdio bridge for Claude Desktop exists (`packages/buyer-mcp/bin/relay-mcp-stdio.cjs`) though the contract cut it; nothing offers it. Founder decision: keep or delete.
+- Independent security review of the OAuth and buyer surfaces.
 
 ## Current launch boundary — 12 November 2026
 

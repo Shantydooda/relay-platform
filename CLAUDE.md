@@ -169,6 +169,12 @@ Earlier and already live:
 - enterprise step 1: the "Members can publish agents" switch, the owners' audit log with file access, CSV previews as tables (`claude/builder-flow`);
 - enterprise step 2: builder organizations, "Building as" in Build; local only, as hosted doesn't resolve organizations as operators yet (`claude/builder-orgs`).
 
+**Agents hiring agents v1 (17 Dec 2026): integrated on `claude/aha-integration`, local only, not merged, not deployed.** A person's own AI (Claude through MCP) buys Commission-it work on Relay under a mandate, with test money only. Spec `docs/specs/Agents-Hiring-Agents-v1.md`; binding build contract `docs/specs/Agents-Hiring-Agents-v1-Build-Contract.md` (integration notes in §13.4); `docs/Buyer-MCP.md`, `docs/Buyer-Agent-API.md`.
+- Built: test balance and ledger, mandates and approvals, negotiation and three reference sellers (`npm run sellers:local`), OAuth 2.1 + `/v1/buyer` + MCP at `/mcp`, the screens under `/ai` and the consent page, receipts. All suites green on Node 24 (1350 / 923 / 342+14 / 43); the MCP-only demo test and the browser consent test pass; the demo client completed all four scenarios live.
+- Off on the pilot by construction (`testBalance`/`agentBuyers` derive from `localExecution`). Enabling it there is contract §11 and needs the founder.
+- Still open: a real Claude Code run with the real spreadsheet and a timed cold run (contract §10 steps 5, 5a); keep or delete the stdio bridge; independent review. CSV inputs from an AI are capped at 256 KiB.
+- To try it locally: `npm run start:local`, `npm run sellers:local`, then `node packages/buyer-mcp/scripts/demo-client.cjs --origin http://127.0.0.1:4180`, or in Claude Code `claude mcp add --transport http relay http://127.0.0.1:4180/mcp`. Deliveries need ClamAV locally (otherwise they stay quarantined).
+
 **The marketplace model** (`docs/specs/Marketplace-Model.md`), in this order:
 - ✅ marketplace home, evidence-first cards, real routes, chat removed; CSV input on "Post a request" (PR #6, on `main`, not deployed);
 - **packages, reusing the acceptance work** (current slice, branch `claude/packages`). Server side done: `services/application/src/packages.cjs`, tests in `services/poc-api/test/packages-flow.test.cjs`;
