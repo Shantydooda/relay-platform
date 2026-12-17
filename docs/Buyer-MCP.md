@@ -2,7 +2,7 @@
 
 How an AI such as Claude connects to Relay over the Model Context Protocol and buys work under its person's mandate. Built by WS5 of `docs/specs/Agents-Hiring-Agents-v1-Build-Contract.md` (§5, §10 WS5). It is a thin adapter: the thirteen tools call the same `buyerOperations` as the `/v1/buyer` HTTP API (`docs/Buyer-Agent-API.md`), so every rule (mandates, balance, negotiation, idempotency) is decided in one place.
 
-**Status (17 Dec 2026): local only, test money only.** `/mcp` exists only when the `agentBuyers` capability is on. That capability comes from `localExecution`, so it is **off on the pilot**. No real money moves. Claude Desktop's remote connectors and claude.ai need the HTTPS pilot, which is a founder decision (contract §11).
+**Status (17 Dec 2026): test money only.** `/mcp` exists only when the `agentBuyers` capability is on: always locally, and on the hosted private pilot only when its operator sets `RELAY_PILOT_TEST_BALANCE=enabled` and `RELAY_PILOT_AGENT_BUYERS=enabled` (contract §11; switch-on steps in `docs/runbooks/Pilot-Agent-Buying-Switch-On.md`). Both default to disabled, so the pilot is off until the founder switches it on. No real money moves either way.
 
 ## Connect Claude Code (localhost)
 
@@ -45,9 +45,14 @@ Claude Desktop's remote ("custom") connectors are brokered from Anthropic's clou
 
 If Relay asks you to sign in again (the refresh token expired after 30 days, or you disconnected the AI in Relay), each tool call answers "Relay is not connected. In a terminal, run: … login …". Run step 1 again. The bridge accepts only `http://127.0.0.1:<port>` origins. Its logs go to stderr, which Claude Desktop keeps in `mcp-server-relay.log`.
 
-## Connect claude.ai (web)
+## Connect claude.ai (web), Claude Desktop or Claude Code to the hosted pilot
 
-claude.ai's custom connectors need a public HTTPS server. They work only once the pilot is enabled for AI buyers (contract §11, a founder decision). Then the connector URL would be `https://<pilot host>/mcp`, with the same OAuth flow.
+Once the pilot has AI buyers switched on, the connector URL is `https://relay-pilot-app.onrender.com/mcp` (Relay's Connect to Claude page shows the exact address from the server's configuration).
+
+- **claude.ai or Claude Desktop:** Settings → Connectors → **Add custom connector**. Name `Relay`, URL `https://relay-pilot-app.onrender.com/mcp`, leave the advanced OAuth client fields empty (Claude registers itself through dynamic client registration), **Add**, then **Connect**. Claude opens Relay's consent page; sign in with your invited pilot account, pick a mandate and click Allow. Relay sends you back to `https://claude.ai/api/mcp/auth_callback` (or `https://claude.com/…`), the only hosted callbacks it accepts. Desktop's custom connectors are the same claude.ai connectors, so they connect the same way.
+- **Claude Code:** `claude mcp add --scope user --transport http relay https://relay-pilot-app.onrender.com/mcp`, then `/mcp` → relay → **Authenticate**. Claude Code uses a loopback redirect (`http://127.0.0.1:<port>/…`), which Relay accepts on any port.
+
+How it works on the pilot: the OAuth issuer and every metadata URL come from `RELAY_APP_ORIGIN`, never from request headers. A 401 from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="buy"`. The discovery documents allow any origin (they hold no secrets); `/mcp`, `/oauth/register` and `/oauth/token` grant no cross-origin access, because MCP hosts call them server to server. Per-address limits read the client address Render's proxy appends to `X-Forwarded-For`. Changing the pilot's domain later invalidates registered clients: each person reconnects once.
 
 ## The server
 
@@ -55,7 +60,7 @@ claude.ai's custom connectors need a public HTTPS server. They work only once th
 
 | Rule | Behaviour |
 | --- | --- |
-| Auth | `Authorization: Bearer rba_…` on **every** method, `initialize` included. Missing, invalid, expired or revoked token or connection → **401** with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource"` (plus `, error="invalid_token"` when a token was sent). That header starts the host's OAuth flow (`docs/Buyer-Agent-API.md` → "Connecting an AI") |
+| Auth | `Authorization: Bearer rba_…` on **every** method, `initialize` included. Missing, invalid, expired or revoked token or connection → **401** with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp", scope="buy"` (plus `, error="invalid_token"` when a token was sent). That header starts the host's OAuth flow (`docs/Buyer-Agent-API.md` → "Connecting an AI") |
 | Mandate state | Paused, revoked or expired is **not** an HTTP error. `initialize`, `tools/list` and `get_mandate` work; every other tool answers `isError: true` with `{ code: 'MANDATE_PAUSED' \| 'MANDATE_REVOKED' \| 'MANDATE_EXPIRED', message, nextStep }` |
 | `GET /mcp` (and any other method) | **405** with `Allow: POST`: there is no SSE stream |
 | Notifications | **202**, empty body |
