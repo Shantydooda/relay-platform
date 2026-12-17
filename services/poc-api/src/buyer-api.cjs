@@ -295,6 +295,8 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
       if (input.inline && submission) {
         for (const file of submission.files || []) {
           if (file.size > INLINE_LIMIT_BYTES || !/^(text\/|application\/(csv|json))/.test(file.mime || '') && !/\.(csv|txt|md|json)$/i.test(file.filename || '')) continue;
+          // A file Relay hasn't cleared of malware is never read; the projection reports its scan state.
+          if (file.scan && file.scan.status !== 'clean') continue;
           const content = await store.download(actor, taskId, submission.id, file.id);
           files[file.id] = Buffer.from(content.bytes).toString('utf8');
         }

@@ -89,6 +89,11 @@ test('principal routes: mandates, approval decision, receipt, AI activity and th
   const approvals = await request('/api/mandate-approvals?status=pending', principal);
   assert.equal(approvals.status, 200);
   assert.deepEqual(approvals.body.map(item => [item.id, item.amountMinor, item.reasons]), [[asked.approvalId, 4000, ['PER_HIRE_CAP']]]);
+  // The screen's grouped view (agent-buying-ui.js approvalRow): task, offer and mandate, never seller rules.
+  const [card] = approvals.body;
+  assert.deepEqual([card.task.title, card.offer.agentName, card.offer.totalMinor, card.offer.deliveryMinutes, card.mandate.name, card.mandate.perHireCapMinor],
+    ['Summarize a CSV', 'QA cleaner', 4000, 30, 'Data buying', 2500]);
+  assert.doesNotMatch(JSON.stringify(approvals.body), /floorMinor|maxDiscountPct|autoAcceptMinor/);
   assert.equal((await request('/api/mandate-approvals?status=nope', principal)).status, 400);
   assert.equal((await request(`/api/mandate-approvals/${asked.approvalId}`, stranger, { decision: 'approve', expectedVersion: 1 })).status, 404);
   const decided = await request(`/api/mandate-approvals/${asked.approvalId}`, principal, { decision: 'approve', expectedVersion: 1 });

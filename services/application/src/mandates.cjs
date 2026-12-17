@@ -318,6 +318,12 @@ function createMandates(context) {
       mandateName: mandate?.name || null, mandateState: mandate ? rules.mandateState(mandate, now()) : 'revoked',
       reasons: [...approval.reasons], status: rules.approvalStatus(approval, fingerprint, now()), storedStatus: approval.status,
       requestedAt: approval.requestedAt, decidedAt: approval.decidedAt, expiresAt: approval.expiresAt, version: approval.version,
+      // The same facts grouped the way the approvals screen shows them (agent-buying-ui.js).
+      // Only the buyer's side of the offer: never seller rules or floors.
+      task: task ? { id: task.id, title: task.title } : null,
+      offer: offer ? { id: offer.id, agentName: offer.agentName || null, amountMinor: offer.amountMinor, feeMinor: offer.feeMinor ?? 0, totalMinor: buyerTotal(offer),
+        deliveryMinutes: offer.deliveryMinutes ?? null, currency: offer.currency || 'USD' } : null,
+      mandate: mandate ? { id: mandate.id, name: mandate.name, perHireCapMinor: mandate.perHireCapMinor, remainingMinor: rules.remainingMinor(mandate, await usageOf(repo, mandate.id)), currency: 'USD' } : null,
     };
   }
 

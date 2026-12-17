@@ -2915,6 +2915,16 @@
                         "null"
                       ]
                     },
+                    "scan": {
+                      "type": "string",
+                      "enum": [
+                        "clean",
+                        "pending",
+                        "blocked",
+                        "not_recorded"
+                      ],
+                      "description": "Relay's malware check on this file. Content is included only for clean (or not_recorded inline) files; poll get_delivery while pending."
+                    },
                     "downloadPath": {
                       "type": "string"
                     },

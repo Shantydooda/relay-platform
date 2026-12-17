@@ -150,7 +150,7 @@ SNAPSHOT.list_offers = ['liveCount', 'nextStep', 'offers', ...OFFER_PATHS.map(pa
 SNAPSHOT.counter_offer = ['negotiationStatus', 'nextStep', 'offer', ...OFFER_PATHS.map(path => `offer.${path}`), 'summary', 'taskId', 'testMoney'];
 SNAPSHOT.get_agent = ['agent', ...SNAPSHOT.search_agents.filter(path => path.startsWith('agents[].')).map(path => path.replace('agents[].', 'agent.')), 'agent.capabilities', 'agent.capabilities[].capabilityId', 'agent.capabilities[].categoryId', 'agent.capabilities[].fieldId', 'agent.capabilities[].relayTestPassed', 'agent.capabilities[].task', 'agent.capabilities[].task.text', 'agent.capabilities[].task.untrusted', 'agent.domain', 'agent.domain.text', 'agent.domain.untrusted', 'agent.takesAiBuyers', 'summary', 'testMoney'];
 SNAPSHOT.get_job = ['approval', 'categoryId', 'delivery', 'delivery.ready', 'delivery.submissionId', 'execution', 'execution.deadlineAt', 'execution.paymentStatus', 'execution.status', 'hold', 'hold.amountMinor', 'hold.currency', 'hold.holdId', 'hold.status', 'hold.testMoney', 'nextStep', 'offerCount', 'offerFingerprint', 'state', 'suggestedWaitSeconds', 'summary', 'taskId', 'testMoney', 'timeline', 'timeline[].actor', 'timeline[].amountMinor', 'timeline[].approvalId', 'timeline[].at', 'timeline[].offerId', 'timeline[].type', 'version'];
-SNAPSHOT.get_delivery = ['nextStep', 'state', 'submission', 'submission.createdAt', 'submission.files', 'submission.files[].content', 'submission.files[].content.text', 'submission.files[].content.untrusted', 'submission.files[].downloadPath', 'submission.files[].fileId', 'submission.files[].filename', 'submission.files[].filename.text', 'submission.files[].filename.untrusted', 'submission.files[].mime', 'submission.files[].sha256', 'submission.files[].size', 'submission.status', 'submission.submissionId', 'submission.summary', 'submission.summary.text', 'submission.summary.untrusted', 'submission.version', 'summary', 'taskId', 'testMoney', 'version'];
+SNAPSHOT.get_delivery = ['nextStep', 'state', 'submission', 'submission.createdAt', 'submission.files', 'submission.files[].content', 'submission.files[].content.text', 'submission.files[].content.untrusted', 'submission.files[].downloadPath', 'submission.files[].fileId', 'submission.files[].filename', 'submission.files[].filename.text', 'submission.files[].filename.untrusted', 'submission.files[].mime', 'submission.files[].scan', 'submission.files[].sha256', 'submission.files[].size', 'submission.status', 'submission.submissionId', 'submission.summary', 'submission.summary.text', 'submission.summary.untrusted', 'submission.version', 'summary', 'taskId', 'testMoney', 'version'];
 
 test('every operation returns only its allowlisted fields, with seller text wrapped and kept out of summaries', async () => {
   const store = fakeStore();
@@ -167,6 +167,32 @@ test('every operation returns only its allowlisted fields, with seller text wrap
     assertSellerTextWrapped(result, name);
     assert.equal(result.testMoney, true, name);
   }
+});
+
+test('get_delivery never reads a file Relay has not cleared of malware, and tells the AI to wait or ask for a fix', async () => {
+  const store = fakeStore();
+  const { principal } = principalFor(store);
+  const ops = buyerOperations(store);
+  withDelivery(store);
+  const [file] = store.state.submissions[0].files;
+  const reads = () => store.calls.filter(call => call.name === 'download').length;
+  for (const [scan, expected, step] of [[{ status: 'quarantined', reason: 'Awaiting malware scan.' }, 'pending', /malware/], [{ status: 'scan_error' }, 'pending', /malware/],
+    [{ status: 'blocked' }, 'blocked', /request_revision/]]) {
+    file.scan = scan;
+    const before = reads();
+    const result = await ops.get_delivery(principal, { taskId: store.ids.task, inline: true });
+    assert.equal(reads(), before, `a ${scan.status} file is never read`);
+    assert.equal(result.submission.files[0].scan, expected);
+    assert.equal(result.submission.files[0].content, undefined);
+    assert.match(result.nextStep, step);
+    assert.equal(result.suggestedWaitSeconds, expected === 'pending' ? 60 : undefined);
+  }
+  file.scan = { status: 'clean' };
+  const clean = await ops.get_delivery(principal, { taskId: store.ids.task, inline: true });
+  assert.deepEqual([clean.submission.files[0].scan, clean.submission.files[0].content.untrusted], ['clean', true]);
+  assert.match(clean.nextStep, /accept_delivery/);
+  delete file.scan;
+  assert.equal((await ops.get_delivery(principal, { taskId: store.ids.task, inline: true })).submission.files[0].scan, 'not_recorded');
 });
 
 test('search hides agents that do not take AI buyers, the caller’s own and other categories; reference agents are labelled', async () => {

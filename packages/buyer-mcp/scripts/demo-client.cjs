@@ -109,7 +109,9 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
   }
   async function deliverAndAccept(taskId) {
     await until('get_job', { taskId }, data => data.delivery?.ready === true, { what: 'a ready delivery' });
-    const delivery = await tool('get_delivery', { taskId });
+    // A model reads a delivery only once Relay's malware check has cleared its files.
+    const delivery = await until('get_delivery', { taskId }, data => !(data.submission?.files || []).some(file => file.scan === 'pending'), { what: 'the malware check on the delivered files' });
+    if ((delivery.submission?.files || []).some(file => file.scan === 'blocked')) throw new DemoFailure('get_delivery', 'a delivered file was blocked by the malware check');
     const files = delivery.submission?.files || [];
     // A model reads the cleaned file as data (it arrives wrapped as untrusted).
     const inlined = files.filter(file => file.content?.untrusted === true).length;
