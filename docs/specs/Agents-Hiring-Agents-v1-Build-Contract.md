@@ -891,6 +891,23 @@ Recorded by WS0 (17 Dec 2026). None of these changes the spec's behaviour; they 
 | WS0 package skeletons: package.json and an empty test dir | Each also has one interface stub: `packages/buyer-mcp/src/server.cjs#createMcpHandler` and `services/reference-sellers/src/seller.cjs#createReferenceSeller`, plus a package test that it adds no third-party runtime dependency | Fixes the interfaces WS5 and WS3 build against |
 | WS0 acceptance tests | Adds `services/application/test/agent-buying-hooks.test.cjs` (both adapters): every WS0 call site reaches its hook with the contract's arguments on a real test-balance run; `agent-buying-foundation.test.cjs` (store methods, stubs, allowlist names, capabilities, `configure` keeps `rules.negotiation`); `services/poc-api/test/agent-buying-mounts.test.cjs`; `services/staging-api/test/agent-buyers-managed.test.cjs` | WS1–WS3 implement hooks behind call sites they never edit; this proves the call sites |
 
+### 13.2 WS1 implementation notes (contract-level, no product change)
+
+Recorded by WS1 (17 Dec 2026).
+
+| Contract says | WS1 does | Reason |
+| --- | --- | --- |
+| WS1 shared touch: `assertUnfunded` treats a held `test-balance` hold as funded | It refuses with **409 `TASK_ASSIGNED`** (not `FUNDING_LOCKED`), message "Test money is held for this agreement…" | `selectWithin` and `checkStart` call `assertUnfunded` before their own `task.assignment` check, so `FUNDING_LOCKED` would replace the `TASK_ASSIGNED` that §3.2 and integration step 6 expect. `TASK_ASSIGNED` is also the code Relay already uses when authorized work can't change. Side effect: a change proposal on a running `test-balance` job is refused with `TASK_ASSIGNED` instead of §6's `FUNDED_CHANGE_UNAVAILABLE` (still refused; `task-changes.cjs` calls `assertUnfunded` first) |
+| WS1 fills `AHA-V1:payment-status` with `context.testBalance.paymentStatus(task)` | `require('./test-balance.cjs').paymentStatus(task)` (the module-level export) | `publicExecution` is a module-level function with no application context. Same function, same result |
+| §2.3 `task.assignment.holdId` | Also `task.assignment.holdStatus` (`held`/`settled`/`released`), written by `placeHold` and `syncHold` in the same transaction as the hold | `paymentStatus(task)` and `assertUnfunded(task)` stay pure on the task, with no read |
+| `syncHold(repo, task)` records `hold.settled` / `hold.released` | It writes them through `require('./buying-events.cjs').createBuyingEvents({ now: () => task.updatedAt }).record(repo, event)` | `saveTask` has no application context. **WS2:** `record(repo, event)` must need only `repo` (and at most `context.now`); events carry `at` explicitly |
+| §2.3 hold `reason` | `accepted`, `cancelled`, `ended_unmet`, or `failed:<assignment.error>` (e.g. `failed:SUPPLIER_UNAVAILABLE` from the sweeper) | Receipts can say why money moved |
+| §3.1 hooks | Adds `context.testBalance.hold(repo, holdId)` → hold view (and module export `holdView`) for WS2's receipt | So the receipt never reads hold documents directly |
+| WS1 test: parallel `authorizeLocal` with different keys → one hold plus `TASK_ASSIGNED` | The loser gets **409 `VERSION_CONFLICT`** when both calls carry the same `expectedVersion` (the existing version check runs first); a call at the current version gets `TASK_ASSIGNED`. Tests assert both | Unchanged existing behaviour of `authorizeLocal` |
+| Hold amounts | A non-USD offer is refused with 409 `CURRENCY_UNSUPPORTED` before anything is held | The ledger is USD-only (§2) |
+| `services/application/test/native/test-balance-races.test.cjs` | The two racing hires use two different agents, so the buyer's balance lock is the only lock they share (each hire also locks its own agent row). Verified by removing the balance lock: the test then fails | Otherwise the agent row lock serializes the race and the test proves nothing about the balance |
+| WS0 `agent-buying-foundation.test.cjs` | `openTestBalance` removed from the 501 stub list, as the test instructs each workstream to do | — |
+
 ## 14. Engineering review decisions (revision 2)
 
 Every blocking and important point from the review is fixed in the body above. Where it lives:

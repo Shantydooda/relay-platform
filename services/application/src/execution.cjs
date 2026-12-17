@@ -359,6 +359,7 @@ function createExecution(context) {
         const task = await repo.get('task', row.id, true), submission = task?.submissions.at(-1);
         if (task?.assignment?.status !== 'buyer_review' || submission?.status !== 'ready' || submission.createdAt + autoAcceptAfterMs > now()) return 0;
         if (task.assignment.mode === 'stripe-sandbox' || task.settlement) return 0; // money release is not automatic
+        if (task.assignment.mode === 'test-balance') return 0; // AHA-V1:no-auto-release (WS1): test money settles only on a decision
         try { await checkReview(repo, task, 'accept-delivery', submission.id); } catch (error) { if (error.status === 409) return 0; throw error; }
         acceptSubmission(task, submission, 'Accepted automatically: the buyer didn’t respond within the review window.');
         task.assignment.autoAccepted = true;
