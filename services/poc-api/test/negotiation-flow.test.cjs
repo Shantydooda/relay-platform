@@ -1,5 +1,5 @@
 'use strict';
-// WS3 end to end over HTTP (build contract §6, §9; port 4259): the reference
+// WS3 end to end over HTTP (build contract §6, §9; ports 4259–4260): the reference
 // sellers are set up through the real API, quote through the Supplier API, answer
 // counters with the SDK's default handler, and deliver; the buyer's AI counters,
 // walks away and hires. Seller rules never reach a buyer response.

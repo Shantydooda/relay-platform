@@ -1,5 +1,5 @@
 'use strict';
-// WS3 reference sellers (build contract §9) against a real local Relay (port 4260):
+// WS3 reference sellers (build contract §9) against a real local Relay (ports 4261–4262):
 // set up through the HTTP API in the contract's order (credential first, then the
 // Relay test, then publish and rules), re-run without re-issuing anything, and the
 // Summarizer completes a test-money job end to end. Test-money runs never count
@@ -17,7 +17,7 @@ const summarize = require('../src/processors/summarize-csv.cjs');
 const clean = require('../src/processors/clean-csv.cjs');
 const { createReferenceSeller } = require('../src/seller.cjs');
 
-const PORT = 4260;
+const PORT = 4261;
 const DATA = 'clinic,city,revenue,visits\nGlow,Austin,1200,30\nGlow,Austin,800,\nLumen,Denver,,12\nAura,Austin,1000,18\n';
 
 test('setup signs up, issues credentials before the Relay test, publishes, sets rules, and re-running reuses everything', async t => {
@@ -69,7 +69,7 @@ test('setup signs up, issues credentials before the Relay test, publishes, sets 
   chmodSync(statePath, 0o644);
   await assert.rejects(setupReferenceSellers({ origin: relay.origin, statePath }), /STATE_PERMISSIONS/);
   chmodSync(statePath, 0o600);
-  await assert.rejects(setupReferenceSellers({ origin: 'http://127.0.0.1:4261', statePath }), /STATE_ORIGIN_MISMATCH/);
+  await assert.rejects(setupReferenceSellers({ origin: 'http://127.0.0.1:4299', statePath }), /STATE_ORIGIN_MISMATCH/);
 });
 
 test('the Summarizer quotes $40, counters a low offer at its floor, and delivers a profile; test money is not evidence', async t => {
