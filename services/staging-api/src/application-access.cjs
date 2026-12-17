@@ -53,11 +53,18 @@ const INTERNAL = new Set([
   'connectorHello',
   'connectorNextRead',
   'connectorAnswer',
+  // AHA-V1:managed-buyer. OAuth and the buyer token authorize themselves; the
+  // seller's negotiation feed authorizes its supplier credential (§3.6).
+  'buyerPrincipal',
+  'registerOAuthClient',
+  'exchangeOAuthToken',
+  'negotiations',
 ]);
 const SUPPLIER_COMMANDS = new Set([
   'marketplace.quote',
   'supplierMessage',
   'proposeChange',
+  'respondToCounter', // AHA-V1:managed-buyer
 ]);
 function composeManagedAccess(identity, application, refreshActor, boundary) {
   const runtimePrincipals = new WeakSet();
