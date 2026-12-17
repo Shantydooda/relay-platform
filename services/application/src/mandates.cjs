@@ -237,7 +237,8 @@ function createMandates(context) {
     activeActor(actor);
     return repository.read(async repo => {
       if (actor.agent) {
-        if (id !== undefined && id !== null && typeof id !== 'object' && id !== actor.agent.mandateId) notFound();
+        // get_mandate takes no id; an id naming any other mandate is not found.
+        if (typeof id === 'string' && id !== actor.agent.mandateId) notFound();
         return mandateView(repo, await ownMandate(repo, actor, actor.agent.mandateId), { forAi: true });
       }
       return mandateView(repo, await ownMandate(repo, actor, id));
