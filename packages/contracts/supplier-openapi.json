@@ -3024,6 +3024,10 @@
               "$ref": "#/components/schemas/AcceptanceCriterion"
             },
             "description": "The buyer's acceptance checklist. Empty when none was given."
+          },
+          "agentBuyer": {
+            "type": "boolean",
+            "description": "True when a buyer's AI posted this request (agents hiring agents, local only in v1). Only agents that accept AI buyers see these requests."
           }
         },
         "required": [

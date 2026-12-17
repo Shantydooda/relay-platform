@@ -1,6 +1,6 @@
 'use strict';
 // A real local Relay for WS5's package tests: in-memory SQLite, local identity,
-// a signed-in person and an active mandate (a fixture until WS2's routes land).
+// a signed-in person and an active mandate created through POST /api/mandates.
 // Listens on an OS-assigned loopback port, so it never collides with the fixed
 // per-workstream ports.
 const net = require('node:net');
@@ -30,9 +30,10 @@ async function startLocalRelay(t) {
   const session = createSession(origin);
   const me = await session.signUp({ name: 'Principal', email: `p-${randomUUID()}@example.test`, password: `Local QA ${randomUUID()}` });
   const personal = me.memberships.find(item => item.role === 'owner' && !item.company).id;
-  const mandateId = randomUUID(), time = Date.now();
-  await store.repository.transaction('fixture', repo => repo.save('mandate', { id: mandateId, ownerId: me.user.id, tenantId: personal, status: 'active', version: 1, name: 'Research help',
-    totalMinor: 10000, perHireCapMinor: 2500, categories: ['data-research'], expiresAt: time + 86400000, acceptBy: 'ai', revisionsWithoutAsking: true, connectionId: null, createdAt: time, updatedAt: time }));
+  const created = await session.call('/api/mandates', { method: 'POST', body: { name: 'Research help', totalMinor: 10000, perHireCapMinor: 2500, categories: ['data-research'],
+    expiresAt: Date.now() + 86400000, acceptBy: 'ai', revisionsWithoutAsking: true, tenantId: personal } });
+  if (created.status !== 201) throw new Error(`Creating the mandate answered ${created.status}.`);
+  const mandateId = created.json.id;
   return { store, origin, port, session, me, personal, mandateId };
 }
 

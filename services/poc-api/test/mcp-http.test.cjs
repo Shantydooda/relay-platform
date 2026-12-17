@@ -24,7 +24,7 @@ async function serve(t, port) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); authDb.close(); applicationDb.close(); }));
 
-  // The person: a local account and a mandate (a fixture until WS2's routes land).
+  // The person: a local account and a mandate document (so tests can set paused or expired states directly).
   const session = createSession(origin);
   const me = await session.signUp({ name: 'Principal', email: `p-${randomUUID()}@example.test`, password: `Local QA ${randomUUID()}` });
   const personal = me.memberships.find(item => item.role === 'owner' && !item.company).id;
@@ -132,9 +132,9 @@ test('mandate states are tool errors on HTTP 200: paused, revoked, expired; get_
     assert.match(search.content[0].text, new RegExp(`^${code}: .*Next step:`));
     const quotes = await s.tool('request_quotes', { title: 'x', brief: 'y', category: 'data-cleanup' });
     assert.equal(quotes.structuredContent.code, code);
-    // get_mandate reaches the store whatever the state (it answers once WS2's mandate read lands).
+    // get_mandate answers whatever the mandate's state.
     const mandate = await s.tool('get_mandate', {});
-    assert.ok(!mandate.isError || mandate.structuredContent.code === 'NOT_IMPLEMENTED', JSON.stringify(mandate.structuredContent));
+    assert.notEqual(mandate.isError, true, JSON.stringify(mandate.structuredContent));
     assert.notEqual(mandate.structuredContent.code, code);
   }
   await s.store.repository.transaction('fixture', async repo => repo.save('mandate', { ...(await repo.get('mandate', s.mandateId)), status: 'active', expiresAt: Date.now() - 1000 }));
@@ -145,15 +145,17 @@ test('mandate states are tool errors on HTTP 200: paused, revoked, expired; get_
   assert.deepEqual(back.structuredContent.agents, []);
 });
 
-test('real store through MCP: 300 KB csv_text passes the body limit, request_key replays, no key means two requests, 413 above 400 000 bytes', async t => {
+test('real store through MCP: a 250 KB csv_text is accepted, 300 KB is a tool error, request_key replays, no key means two requests, 413 above 400 000 bytes', async t => {
   const s = await serve(t, 4272);
-  // 300 KB of csv_text is inside the /mcp body limit: it reaches the tool. The stored
-  // file limit is 256 KiB (execution.cjs; WS4's note for integration), so the
-  // application answers INVALID_FILE as a tool error, never an HTTP 413.
+  // 300 KB of csv_text is inside the /mcp body limit, so it reaches the tool, but the
+  // CSV limit is the 256 KiB stored-file limit (contract §13): a tool error the model
+  // can act on, never an HTTP 413.
   const big = `name,email\n${'Ada Lovelace,ada@example.com\n'.repeat(Math.ceil(310000 / 29))}`;
   assert.ok(Buffer.byteLength(big) > 300000 && Buffer.byteLength(big) < 400000);
   const large = await s.tool('request_quotes', { title: 'Clean leads', brief: 'Deduplicate.', category: 'data-cleanup', input: { filename: 'leads.csv', csv_text: big } });
-  assert.ok(!large.isError || large.structuredContent.code === 'INVALID_FILE', JSON.stringify(large.structuredContent));
+  assert.equal(large.isError, true);
+  assert.equal(large.structuredContent.code, 'INVALID_ARGUMENTS', 'the input schema states the limit');
+  assert.match(large.structuredContent.message, /262144/);
 
   const csv = `name,email\n${'Ada Lovelace,ada@example.com\n'.repeat(Math.floor(250000 / 29))}`;
   const args = { title: 'Clean leads', brief: 'Deduplicate and normalise.', category: 'data-cleanup', input: { filename: 'leads.csv', csv_text: csv }, request_key: 'quotes-0001' };

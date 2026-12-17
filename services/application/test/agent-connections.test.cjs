@@ -2,7 +2,7 @@
 // WS4: AI connections, OAuth 2.1 (authorization code + PKCE S256, dynamic client
 // registration, refresh rotation) and the AI principal, on both storage adapters
 // (docs/specs/Agents-Hiring-Agents-v1-Build-Contract.md §2.6–2.9, §3.5, §10 WS4).
-// Mandates are written as plain documents until WS2's commands land.
+// Mandates are written as plain documents, so each test sets exactly the state it needs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID, randomBytes, createHash } = require('node:crypto');

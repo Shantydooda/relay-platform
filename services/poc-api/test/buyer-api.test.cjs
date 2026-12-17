@@ -1,9 +1,9 @@
 'use strict';
 // WS4: the buyer agent API (/v1/buyer), buyerOperations, the D11 key rule, the
 // buyer-AI projection, rate limits and the local access guard (build contract
-// §3.6, §4.1, §10 WS4). Store methods WS1–WS3 still stub (acceptOffer, mandate,
-// receipt, counterOffer) are covered with a fake store of the same shape; the
-// request, input, job and guard paths also run against the real local store.
+// §3.6, §4.1, §10 WS4). Router rules (keys, projections, errors) are covered with a
+// fake store of the real store's shape; the request, input, job and guard paths
+// also run against the real local store (the full story: agent-buying-demo.test.cjs).
 // Ports 4265–4268 (WS4).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -203,7 +203,9 @@ test('request_quotes: csv_text is encoded on the server, sub-keys are derived, a
   assert.deepEqual([refused.status, refused.code], [400, 'INVALID_CATEGORY']);
   assert.match(refused.nextStep, /data-cleanup/);
   assert.ok(refused.validCategories.includes('market-research') && !refused.validCategories.includes('data-research'));
-  await assert.rejects(ops.request_quotes(principal, { title: 'x', brief: 'y', category: 'data-cleanup', input: { filename: 'a.csv', csv_text: 'x'.repeat(400001) } }), { status: 413 });
+  // The CSV limit is the stored-file limit, 256 KiB (contract §13), with a next step.
+  await assert.rejects(ops.request_quotes(principal, { title: 'x', brief: 'y', category: 'data-cleanup', input: { filename: 'a.csv', csv_text: 'x'.repeat(262145) } }),
+    error => error.status === 413 && error.code === 'INPUT_TOO_LARGE' && /split/i.test(error.nextStep));
   await assert.rejects(ops.request_quotes(principal, { title: 'x', brief: 'y', category: 'data-cleanup', input: { filename: 'a.csv', csv_text: 'a', base64: 'YQ==' } }), { status: 400 });
 });
 
@@ -368,9 +370,13 @@ test('HTTP: bearer only, no Origin, WWW-Authenticate on 401, mandate state as 40
   assert.deepEqual([elsewhere.status, elsewhere.body.error.code], [404, 'NOT_FOUND']);
   assert.ok(elsewhere.body.error.nextStep);
 
-  // 300 KB of CSV passes the 400 000-byte body limit; more does not.
-  const csv = `name,email\n${'Ada Lovelace,ada@example.com\n'.repeat(Math.ceil(300000 / 29))}`;
-  assert.ok(Buffer.byteLength(csv) >= 300000);
+  // 250 KB of CSV is accepted; a 300 KB CSV fits the 400 000-byte body but not the
+  // 256 KiB stored-file limit (INPUT_TOO_LARGE); above 400 000 bytes the body is refused.
+  const csv = `name,email\n${'Ada Lovelace,ada@example.com\n'.repeat(Math.floor(250000 / 29))}`;
+  assert.ok(Buffer.byteLength(csv) >= 249000 && Buffer.byteLength(csv) <= 262144);
+  const tooBig = await s.call('/v1/buyer/requests', { method: 'POST', headers: auth, body: { title: 'x', brief: 'y', category: 'data-cleanup', input: { filename: 'a.csv', csv_text: 'x'.repeat(300000) } } });
+  assert.deepEqual([tooBig.status, tooBig.body.error.code], [413, 'INPUT_TOO_LARGE']);
+  assert.match(tooBig.body.error.nextStep, /split/i);
   const posted = await s.call('/v1/buyer/requests', { method: 'POST', headers: { ...auth, 'Idempotency-Key': 'quote-0001' }, body: { title: 'Clean leads', brief: 'Deduplicate.', category: 'data-cleanup', input: { filename: 'leads.csv', csv_text: csv } } });
   assert.equal(posted.status, 201);
   assert.equal(posted.body.input.size, Buffer.byteLength(csv));

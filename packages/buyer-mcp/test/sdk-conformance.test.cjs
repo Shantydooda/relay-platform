@@ -55,7 +55,7 @@ test('the official MCP SDK: discovery → registration → PKCE → initialize �
     authDb.close(); applicationDb.close();
   });
 
-  // The person: a local account and a mandate (a fixture until WS2's routes land).
+  // The person: a local account and a mandate document.
   const session = createSession(origin);
   const me = await session.signUp({ name: 'Principal', email: `p-${randomUUID()}@example.test`, password: `Local QA ${randomUUID()}` });
   const personal = me.memberships.find(item => item.role === 'owner' && !item.company).id;

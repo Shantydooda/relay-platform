@@ -49,6 +49,9 @@ test('turns, ranges and delivery for buyer counters', () => {
   assert.deepEqual(o.negotiation.rounds[0], { n: 1, by: 'buyer', action: 'counter', amountMinor: 2000, deliveryMinutes: 20, at: NOW, connectionId: 'c1' });
   assert.equal(n.buyerCounterRefusal(o, { amountMinor: 1900, deliveryMinutes: 20 }, NOW), 'NOT_YOUR_TURN');
   assert.equal(n.latestBuyerCounter(o).amountMinor, 2000);
+  // After a decline or an agreement, a counter is refused with what to do instead (not "wait your turn").
+  assert.equal(n.buyerCounterRefusal({ ...o, negotiation: { ...o.negotiation, status: 'declined' } }, { amountMinor: 1900, deliveryMinutes: 20 }, NOW), 'NEGOTIATION_DECLINED');
+  assert.equal(n.buyerCounterRefusal({ ...o, negotiation: { ...o.negotiation, status: 'agreed' } }, { amountMinor: 1900, deliveryMinutes: 20 }, NOW), 'NEGOTIATION_AGREED');
 });
 
 test('seller answers: stale rounds, floors, the range between the counter and the current price, and the round cap', () => {

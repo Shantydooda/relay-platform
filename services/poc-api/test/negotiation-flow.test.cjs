@@ -82,7 +82,7 @@ test('reference cleaners quote, counter at their floor, decline below it, and de
   await buyer.counter(second, offerA.id, { amountMinor: 1000 });
   const walked = await until(runtimes, async () => { const offer = (await relay.store.marketplace.offers(buyer.ai, second)).find(item => item.id === offerA.id); return offer.negotiation.status === 'declined' && offer; });
   assert.equal(walked.amountMinor, 2200);
-  await assert.rejects(buyer.counter(second, offerA.id, { amountMinor: 1000 }), { code: 'NOT_YOUR_TURN' }, 'the third counter is refused: the seller walked away');
+  await assert.rejects(buyer.counter(second, offerA.id, { amountMinor: 1000 }), { code: 'NEGOTIATION_DECLINED' }, 'the third counter is refused: the seller walked away');
   // B never discounts: a counter on B is declined straight away.
   await buyer.counter(second, offerB.id, { amountMinor: 1500 });
   assert.equal((await until(runtimes, async () => { const offer = (await relay.store.marketplace.offers(buyer.ai, second)).find(item => item.id === offerB.id); return offer.negotiation.status === 'declined' && offer; })).amountMinor, 1800);

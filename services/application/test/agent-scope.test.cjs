@@ -3,8 +3,9 @@
 // under its own mandate and connection. Everything else is "not found" (never
 // "forbidden"), on both storage adapters. WS2 adds the same cases for acceptOffer.
 //
-// Until WS4 lands, AI actors are built directly as { ...principal, agent } and
-// mandates are written as plain documents (build contract WS2 "Stubs").
+// AI actors are built directly as { ...principal, agent } over mandate documents:
+// the application has no access guard, so these tests build the AI actor directly; the
+// guarded path (token re-validation) is covered in services/poc-api/test/agent-buying-demo.test.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID, createHash } = require('node:crypto');

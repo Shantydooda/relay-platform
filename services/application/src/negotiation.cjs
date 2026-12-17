@@ -28,6 +28,8 @@ const SELLER_ONLY = Object.freeze(['floorMinor', 'maxDiscountPct', 'autoAcceptMi
 const MESSAGES = Object.freeze({
   NEGOTIATION_UNAVAILABLE: [409, 'This offer can’t be negotiated. Counters are for requests your AI posted; packages and milestones are bought at their price.'],
   NOT_YOUR_TURN: [409, 'It isn’t your turn. Wait for the seller’s answer, or accept the current price if the seller has answered.'],
+  NEGOTIATION_DECLINED: [409, 'The seller declined further counters on this offer. Accept its current price or choose another offer.'],
+  NEGOTIATION_AGREED: [409, 'The seller already agreed a price on this offer. Accept it to hire at that price.'],
   ROUNDS_EXHAUSTED: [409, `Each side can make at most ${MAX_ROUNDS_PER_SIDE} counters on an offer. Accept the current price or choose another offer.`],
   OFFER_EXPIRED: [409, 'This offer expired. Ask for a new quote.'],
   DELIVERY_TOO_SHORT: [409, 'A counter can’t set a shorter delivery time than the seller first quoted.'],
@@ -78,6 +80,13 @@ async function syncIndex(repo, task) {
     if (current?.status === 'closed') continue;
     await repo.save(INDEX, { id: offer.id, ownerId: offer.operatorId, tenantId: offer.agentId, status,
       taskId: task.id, offerId: offer.id, agentId: offer.agentId, version: (current?.version || 0) + 1 });
+    // The receipt says when an offer to the AI lapsed (§2.12 offer.expired). Once
+    // per offer: the row closes here, and a closed row never changes again.
+    if (status === 'closed' && task.agentBuyer && rules.statusAt(offer, clock) === 'expired') {
+      await require('./buying-events.cjs').createBuyingEvents({ now: () => clock }).record(repo, {
+        principalId: task.agentBuyer.principalId, taskId: task.id, mandateId: task.agentBuyer.mandateId, connectionId: task.agentBuyer.connectionId,
+        actor: 'system', type: 'offer.expired', amountMinor: offer.amountMinor, offerId: offer.id, holdId: null, approvalId: null, data: {}, at: offer.expiresAt });
+    }
   }
 }
 

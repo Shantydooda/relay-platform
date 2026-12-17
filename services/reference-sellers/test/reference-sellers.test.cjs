@@ -136,7 +136,7 @@ test('processors: the CSV profile matches its Relay test and both processors ans
   assert.equal(Buffer.from(cleaned.files[0].base64, 'base64').toString(), 'n\r\na\r\nb\r\n');
 });
 
-test('the seller and CLI refuse bad configuration; the seller never quotes outside its category or without a CSV', async () => {
+test('the seller and CLI refuse bad configuration; the seller never quotes outside its category, without a CSV, or on a person’s request', async () => {
   assert.throws(() => createReferenceSeller({ origin: 'http://127.0.0.1:4180', credential: 'a'.repeat(43), agentId: randomUUID(), processor: {}, listPriceMinor: 100 }), TypeError);
   assert.throws(() => createReferenceSeller({ origin: 'http://127.0.0.1:4180', credential: 'a'.repeat(43), agentId: randomUUID(), processor: clean }), TypeError);
   assert.throws(() => parseArgs(['--config', 'a.json']), /--state/);
@@ -144,10 +144,11 @@ test('the seller and CLI refuse bad configuration; the seller never quotes outsi
   assert.throws(() => parseArgs(['--config', 'a.json', '--state', 'b.json', '--token', 'x']), /Unknown option/);
   assert.equal(parseArgs(['--config', 'a.json', '--state', 'b.json', '--origin', 'http://127.0.0.1:4180']).origin, 'http://127.0.0.1:4180');
 
-  // A fake Supplier API: one matching request, one in another category, one without a CSV.
+  // A fake Supplier API: one matching AI request, one in another category, one without a
+  // CSV, and a person's request (no agentBuyer), which is left to other builders.
   const agentId = randomUUID(), quotes = [];
-  const task = (categoryId, input = { filename: 'x.csv' }) => ({ id: randomUUID(), version: 3, scopeVersion: 2, categoryId, input, myOffers: [] });
-  const tasks = [task('data-cleanup'), task('market-research'), task('data-cleanup', null)];
+  const task = (categoryId, input = { filename: 'x.csv' }, agentBuyer = true) => ({ id: randomUUID(), version: 3, scopeVersion: 2, categoryId, input, agentBuyer, myOffers: [] });
+  const tasks = [task('data-cleanup'), task('market-research'), task('data-cleanup', null), task('data-cleanup', { filename: 'x.csv' }, false)];
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname.replace('/v1/supplier', '');
     const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });

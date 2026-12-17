@@ -11,7 +11,9 @@
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const REQUEST_KEY_PATTERN = '^[A-Za-z0-9_-]{8,64}$';
 const FILENAME_PATTERN = '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$';
-const INPUT_LIMIT = 400000;
+// One stored file: 256 KiB, the same cap as deliveries (contract §13). The /mcp
+// body limit (400 000 bytes) leaves room for JSON escaping around it.
+const INPUT_LIMIT = 262144;
 
 const id = description => ({ type: 'string', pattern: UUID_PATTERN, description });
 const requestKey = {
@@ -24,7 +26,7 @@ const expectedVersion = {
 };
 const csvText = {
   type: 'string', maxLength: INPUT_LIMIT,
-  description: 'Preferred. The file contents as plain UTF-8 text (for example the CSV itself). Relay encodes it. Up to 400 000 bytes.',
+  description: 'Preferred. The file contents as plain UTF-8 text (for example the CSV itself). Relay encodes it. Up to 256 KiB (262 144 bytes); split larger files into several requests.',
 };
 const base64 = { type: 'string', maxLength: Math.ceil(INPUT_LIMIT / 3) * 4, description: 'Only for files that are not text: the bytes as base64. Send csv_text or base64, not both.' };
 const filename = { type: 'string', pattern: FILENAME_PATTERN, description: 'A simple file name ending in .csv, without folders, for example leads.csv.' };

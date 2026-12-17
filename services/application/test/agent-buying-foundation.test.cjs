@@ -56,17 +56,13 @@ test('every new store method exists with its final name and is composed into the
   }
 });
 
-// Each workstream deletes its own commands from this test when it replaces the stub;
-// integration removes the test once `grep -rn NOT_IMPLEMENTED services packages` is empty.
-test('stub commands fail safely until their workstream lands', async t => {
+// Every workstream has landed: no command answers 501 any more
+// (`grep -rn NOT_IMPLEMENTED services packages` is empty outside tests).
+test('no stub is left: every new command answers, and the virtual balance is labelled', async t => {
   const { app, principal } = setup(t);
-  // WS2 replaced its stubs (mandates.cjs); WS3 its (negotiation.test.cjs); WS4 the OAuth and connection commands.
-  const ws2 = require('../src/mandates.cjs').COMMANDS;
-  const WS4 = ['buyerPrincipal', 'registerOAuthClient', 'oauthAuthorizeInfo', 'approveAgentConnection', 'denyAgentConnection', 'exchangeOAuthToken', 'agentConnections', 'revokeAgentConnection'];
-  const built = ['balance', 'openTestBalance', 'counterOffer', 'negotiations', 'respondToCounter', 'sellerNegotiationRules', 'setNegotiationRules', ...ws2, ...WS4];
-  for (const name of NEW_METHODS.filter(name => !built.includes(name))) {
-    await assert.rejects(app[name](principal, {}, randomUUID()), { status: 501, code: 'NOT_IMPLEMENTED' }, name);
-  }
+  const source = ['test-balance', 'mandates', 'buying-events', 'negotiation', 'agent-connections']
+    .map(name => require('node:fs').readFileSync(require.resolve(`../src/${name}.cjs`), 'utf8')).join('\n');
+  assert.doesNotMatch(source, /NOT_IMPLEMENTED|WS0 stub/);
   // An invalid token mints no AI actor.
   await assert.rejects(app.buyerPrincipal(`rba_${randomUUID()}.secret`), { status: 401, code: 'TOKEN_INVALID' });
   // The balance is a labelled, virtual test-money grant; nothing is stored.

@@ -234,8 +234,9 @@ const RelayAgentBuying = {
   },
   problem(value, what) {
     if (!value?.error) return '';
-    const off = value.status === 501 || value.status === 404;
-    return `<p class="aib-problem" role="alert">${off ? `${escape(what)} isn’t switched on on this server yet.` : `${escape(what)} couldn’t load: ${escape(value.error)}`}</p>`;
+    // 404: the server runs without AI buying (the capability is local-only in v1).
+    const off = value.status === 404;
+    return `<p class="aib-problem" role="alert">${off ? `${escape(what)} isn’t available on this server.` : `${escape(what)} couldn’t load: ${escape(value.error)}`}</p>`;
   },
 
   // ---- /ai: AI activity ------------------------------------------------------

@@ -25,7 +25,10 @@ const RATE_CLASS = Object.freeze({ search_agents: 'search', request_quotes: 'req
 const KEY_NAME = Object.freeze({ request_quotes: 'request', counter_offer: 'counter', accept_offer: 'accept', upload_input: 'input', accept_delivery: 'acceptdel', request_revision: 'revision', cancel_job: 'cancel' });
 const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const INPUT_LIMIT_BYTES = 400000;
+// A CSV input is stored as one file, and deliveries have the same cap, so the
+// input limit is the stored-file limit (256 KiB). The 400 000-byte body limit on
+// /v1/buyer and /mcp leaves room for JSON escaping around it (contract §13).
+const INPUT_LIMIT_BYTES = require('../../application/src/execution.cjs').MAX_FILE_BYTES;
 const INLINE_LIMIT_BYTES = 256 * 1024;
 const BUYER_CANCEL_REASON = 'Cancelled by the buyer’s AI.';
 
@@ -41,6 +44,8 @@ const NEXT_STEPS = Object.freeze({
   PRINCIPAL_MUST_DECIDE: 'Your person decides this in Relay.',
   ROUNDS_EXHAUSTED: 'No counters left on this offer. Accept the current price or choose another offer.',
   NOT_YOUR_TURN: 'The seller is answering your last counter; poll list_offers.',
+  NEGOTIATION_DECLINED: 'The seller won’t negotiate further. Accept the current price with accept_offer, or choose another offer.',
+  NEGOTIATION_AGREED: 'The price is agreed. Call accept_offer to hire at it.',
   NEGOTIATION_OPEN: 'The seller is answering your last counter; poll list_offers before accepting.',
   RATE_LIMITED: 'Wait retryAfterSeconds, then try again.',
   INVALID_CATEGORY: 'Use a task category id, for example data-cleanup or market-research.',
@@ -102,7 +107,8 @@ function inputFile(input) {
   if (input.base64 !== undefined && typeof input.base64 !== 'string') throw buyerError(400, 'INVALID_INPUT', 'base64 must be text.');
   const base64 = input.csv_text !== undefined ? Buffer.from(input.csv_text, 'utf8').toString('base64') : input.base64;
   const size = input.csv_text !== undefined ? Buffer.byteLength(input.csv_text, 'utf8') : Buffer.from(input.base64, 'base64').length;
-  if (size > INPUT_LIMIT_BYTES) throw buyerError(413, 'BODY_TOO_LARGE', 'Input files are limited to 400 000 bytes.');
+  if (size > INPUT_LIMIT_BYTES) throw buyerError(413, 'INPUT_TOO_LARGE', `Input files are limited to ${INPUT_LIMIT_BYTES} bytes (256 KiB).`,
+    { nextStep: 'Send a smaller CSV: split the file into parts of at most 256 KiB and post one request per part.' });
   return { filename: input.filename, base64, notes: input.notes === undefined ? 'Input supplied by the buyer’s AI.' : input.notes, size };
 }
 
@@ -156,13 +162,8 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
       if (!verdict.allowed) throw buyerError(429, 'RATE_LIMITED', 'Too many requests from this AI connection.', { retryAfterSeconds: verdict.retryAfterSeconds });
     }
   }
-  // Receipts are WS2's; a job reads without one until it exists.
-  async function receiptOf(actor, taskId) {
-    try { return await store.receipt(actor, taskId); }
-    catch (error) { if (error?.code === 'NOT_IMPLEMENTED') return null; throw error; }
-  }
   async function jobState(actor, taskId) {
-    const [detail, offers, receipt] = [await store.detail(actor, taskId), await store.marketplace.offers(actor, taskId), await receiptOf(actor, taskId)];
+    const [detail, offers, receipt] = [await store.detail(actor, taskId), await store.marketplace.offers(actor, taskId), await store.receipt(actor, taskId)];
     // The projection allowlists offer fields, so seller floors never pass (§2.10).
     return { detail, offers, receipt };
   }

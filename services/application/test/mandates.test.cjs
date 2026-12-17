@@ -3,8 +3,8 @@
 // events, receipts and AI activity (build contract §2.4–2.5, §2.12, §3.2, §7, §10 WS2).
 // Every test runs on SQLite and on PGlite (Postgres).
 //
-// AI actors are built directly as { ...principal, agent } until WS4 lands (contract
-// WS2 "Stubs"); see helpers/mandate-fixture.cjs for the WS1 stand-in.
+// AI actors are built directly as { ...principal, agent }: the application has no access guard, so these tests build the AI actor directly; the
+// guarded path (token re-validation) is covered in services/poc-api/test/agent-buying-demo.test.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
@@ -139,12 +139,13 @@ for (const adapter of ['sqlite', 'postgres']) {
     const cleanup = await f.quoted(ai);
     await f.editOffer(cleanup.taskId, cleanup.offerId, offer => { offer.category = 'Video editing'; });
     assert.equal((await f.acceptNow(ai, cleanup.taskId, cleanup.offerId)).status, 'hired', 'a misleading display label changes nothing');
-    // A design-media capability is outside it, whatever the request says.
-    const video = await f.quoted(ai, { seller: f.designer });
+    // A design-media capability is outside it. (WS3's visibleTo only shows an AI
+    // request to agents serving its field, so the request is filed under video.)
+    const video = await f.quoted(ai, { seller: f.designer, categoryId: 'video' });
     assert.deepEqual((await f.accept(ai, video.taskId, video.offerId, video.version)).reasons, ['CATEGORY']);
     // "other" never matches.
     const other = await f.sellerAgent('Odd jobs', 'other', 'Odd jobs');
-    const odd = await f.quoted(ai, { seller: other });
+    const odd = await f.quoted(ai, { seller: other, categoryId: 'other' });
     assert.deepEqual((await f.accept(ai, odd.taskId, odd.offerId, odd.version)).reasons, ['CATEGORY']);
   });
 

@@ -9,34 +9,19 @@
 // go through the same cookie routes the web app uses, and are labelled as such.
 //
 //   runDemo({ origin, token, scenario, person?, log?, pollMs?, waitMs?, csv? })
-//     → { scenario, status: 'completed' | 'blocked' | 'failed', steps, blockedBy? }
+//     → { scenario, status: 'completed' | 'failed', steps, reason? }
 //
 // CLI (against `npm run start:local` and `npm run sellers:local`):
 //   node packages/buyer-mcp/scripts/demo-client.cjs --origin http://127.0.0.1:4180 [--scenario all]
 //   options: --scenario smoke|happy|walk-away|over-cap|all, --token rba_… (skip sign-up and OAuth),
 //            --email/--password (sign in instead of a fresh account), --csv <file>, --wait <seconds>
 //
-// Which workstream each step needs is in DEPENDS_ON. A step whose dependency has
-// not landed (NOT_IMPLEMENTED, or nothing ever arrives) stops its scenario as
-// "blocked" and names the workstream, so a run on a partial branch says what is missing.
+// A scenario either completes or fails with the reason (a refusal it didn't expect,
+// or nothing arriving within --wait). It never reports a pass it didn't see.
 
 const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createMcpClient, createSession, connectWithSession, RelayClientError } = require('../src/client.cjs');
-
-// What each step needs beyond WS0 (foundation), WS4 (buyer API) and WS5 (this server).
-const DEPENDS_ON = Object.freeze({
-  initialize: [], 'tools/list': [], get_mandate: ['WS1', 'WS2'],
-  search_agents: ['WS3', 'INTEGRATION'], request_quotes: [], list_offers: ['WS3'], counter_offer: ['WS3'],
-  accept_offer: ['WS1', 'WS2'], get_job: [], get_delivery: ['WS3'], accept_delivery: ['WS1', 'WS2'], cancel_job: [],
-  'person:approve': ['WS2'], 'person:balance': ['WS1'], 'person:mandate': ['WS2'],
-});
-const WHY = Object.freeze({
-  WS1: 'the test balance and holds (WS1)',
-  WS2: 'mandates, approvals and receipts (WS2)',
-  WS3: 'negotiation and the reference sellers (WS3, run `npm run sellers:local`)',
-  INTEGRATION: 'browse rows carrying acceptAiBuyers/reference (integration)',
-});
 
 const SAMPLE_CSV = [
   'Company,Contact,Email,Phone,Country',
@@ -47,11 +32,10 @@ const SAMPLE_CSV = [
   'Umbrella Co,Alice Abernathy,alice@umbrella.example,555.010.4444,U.S.',
 ].join('\n') + '\n';
 
-class Blocked extends Error {
-  constructor(step, dependsOn, detail) {
-    super(`${step} is blocked: needs ${dependsOn.map(item => WHY[item] || item).join(' and ')}${detail ? ` (${detail})` : ''}.`);
+class DemoFailure extends Error {
+  constructor(step, detail) {
+    super(`${step}: ${detail}`);
     this.step = step;
-    this.dependsOn = dependsOn;
   }
 }
 
@@ -61,19 +45,17 @@ const dollars = minor => `$${(minor / 100).toFixed(2)}`;
 function createDemo({ client, person = null, log = () => {}, pollMs = 1000, waitMs = 120000, now = Date.now }) {
   const steps = [];
   function record(step, entry) {
-    const item = { step, dependsOn: DEPENDS_ON[step] || [], ...entry };
+    const item = { step, ...entry };
     steps.push(item);
     log(`${item.ok ? '✓' : '✗'} ${step}${item.summary ? ` — ${item.summary}` : ''}${item.code ? ` [${item.code}]` : ''}`);
     return item;
   }
   // One tool call, read the way a model reads it: summary line, structured result, or a refusal.
-  async function tool(name, args = {}, { expectError = false, optional = false } = {}) {
+  async function tool(name, args = {}, { expectError = false } = {}) {
     const result = await client.callTool(name, args);
     const data = result.structuredContent || {};
     if (result.isError) {
       record(name, { ok: expectError, code: data.code, summary: data.message, nextStep: data.nextStep });
-      if (data.code === 'NOT_IMPLEMENTED' && optional) { log(`  (${name} needs ${(DEPENDS_ON[name] || []).map(item => WHY[item] || item).join(' and ')}; continuing without it)`); return { error: data }; }
-      if (data.code === 'NOT_IMPLEMENTED') throw new Blocked(name, DEPENDS_ON[name] || [], data.message);
       if (!expectError) throw Object.assign(new RelayClientError(`${name}: ${data.code}: ${data.message}`), { code: data.code, nextStep: data.nextStep, result: data });
       return { error: data };
     }
@@ -81,19 +63,18 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
     return data;
   }
   // Poll a read tool until a condition holds, as a model would with suggestedWaitSeconds.
-  async function until(name, args, test, { blockedBy = DEPENDS_ON[name] || [], what } = {}) {
+  async function until(name, args, test, { what } = {}) {
     const deadline = now() + waitMs;
     for (;;) {
       const result = await client.callTool(name, args);
       const data = result.structuredContent || {};
       if (result.isError) {
-        if (data.code === 'NOT_IMPLEMENTED') throw new Blocked(name, blockedBy, data.message);
         throw Object.assign(new RelayClientError(`${name}: ${data.code}: ${data.message}`), { code: data.code });
       }
       if (test(data)) { record(name, { ok: true, summary: data.summary }); return data; }
       if (now() >= deadline) {
         record(name, { ok: false, summary: `gave up waiting for ${what}` });
-        throw new Blocked(name, blockedBy, `no ${what} within ${Math.round(waitMs / 1000)} s`);
+        throw new DemoFailure(name, `no ${what} within ${Math.round(waitMs / 1000)} s`);
       }
       await sleep(Math.min(pollMs, Math.max(1, (data.suggestedWaitSeconds || 1) * 1000)));
     }
@@ -104,8 +85,8 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
     record('initialize', { ok: true, summary: `protocol ${init.protocolVersion}, server ${init.serverInfo?.name}` });
     const tools = await client.listTools();
     record('tools/list', { ok: tools.length === 13, summary: `${tools.length} tools` });
-    // The model reads its limits first. Until WS2 lands the mandate is not readable; the smoke run continues without it.
-    const mandate = await tool('get_mandate', {}, { optional: true });
+    // The model reads its limits first.
+    const mandate = await tool('get_mandate');
     if (mandate.mandate?.state && mandate.mandate.state !== 'active') throw new RelayClientError(`The mandate is ${mandate.mandate.state}; ask your person to resume it.`);
     return mandate;
   }
@@ -120,14 +101,14 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
     if (accepted.status === 'needs_approval') {
       // The model waits for its person, polling get_job; the person decides in Relay.
       if (person?.approve) { await person.approve(accepted.approvalId); record('person:approve', { ok: true, summary: `the person approved ${accepted.approvalId} in Relay` }); }
-      const job = await until('get_job', { taskId }, data => ['approved', 'declined'].includes(data.approval?.status), { blockedBy: ['WS2'], what: 'a decision from your person' });
+      const job = await until('get_job', { taskId }, data => ['approved', 'declined'].includes(data.approval?.status), { what: 'a decision from your person' });
       if (job.approval.status === 'declined') return { declined: true };
       accepted = await tool('accept_offer', { taskId, offerId: offer.offerId });
     }
     return accepted;
   }
   async function deliverAndAccept(taskId) {
-    await until('get_job', { taskId }, data => data.delivery?.ready === true, { blockedBy: ['WS3'], what: 'a ready delivery' });
+    await until('get_job', { taskId }, data => data.delivery?.ready === true, { what: 'a ready delivery' });
     const delivery = await tool('get_delivery', { taskId });
     const files = delivery.submission?.files || [];
     // A model reads the cleaned file as data (it arrives wrapped as untrusted).
@@ -137,7 +118,7 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
   }
 
   const scenarios = {
-    // Everything that runs on WS0 + WS4 + WS5 alone.
+    // The connection works end to end: read, search, post, look, cancel before hire.
     async smoke() {
       await start();
       await tool('search_agents', { category: 'data-research' });
@@ -150,7 +131,7 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
     async happy() {
       const mandate = await start();
       const found = await tool('search_agents', { category: 'data-research' });
-      if (!found.agents?.length) throw new Blocked('search_agents', DEPENDS_ON.search_agents, 'no agents take AI buyers yet');
+      if (!found.agents?.length) throw new DemoFailure('search_agents', 'no agents take AI buyers (is `npm run sellers:local` running?)');
       const posted = await post('data-cleanup', 'Clean my lead list', 'Deduplicate rows, normalise emails to lower case, phones to E.164 and countries to ISO codes. Return a CSV.');
       const offers = await until('list_offers', { taskId: posted.taskId }, data => live(data).length >= 2, { what: 'two live offers' });
       const sorted = live(offers).sort((a, b) => b.totalMinor - a.totalMinor);
@@ -217,13 +198,8 @@ function createDemo({ client, person = null, log = () => {}, pollMs = 1000, wait
         await scenarios[name]();
         reports.push({ scenario: name, status: 'completed', steps: steps.slice(before) });
       } catch (failure) {
-        if (failure instanceof Blocked) {
-          log(`  blocked: ${failure.message}`);
-          reports.push({ scenario: name, status: 'blocked', blockedBy: failure.dependsOn, reason: failure.message, steps: steps.slice(before) });
-        } else {
-          log(`  failed: ${failure.message}`);
-          reports.push({ scenario: name, status: 'failed', reason: failure.message, code: failure.code, steps: steps.slice(before) });
-        }
+        log(`  failed: ${failure.message}`);
+        reports.push({ scenario: name, status: 'failed', reason: failure.message, code: failure.code, steps: steps.slice(before) });
       }
     }
     return reports;
@@ -245,23 +221,24 @@ async function setUpPerson({ origin, email, password, log = () => {} }) {
   const personal = me.memberships.find(item => item.role === 'owner' && !item.company);
   log(`✓ person: signed in as ${me.user.email || me.user.name}`);
   const balance = await session.call('/api/balance/open', { method: 'POST', body: {} });
-  if (balance.status >= 400) throw new Blocked('person:balance', DEPENDS_ON['person:balance'], `POST /api/balance/open answered ${balance.status}`);
-  log('✓ person: opened the test balance');
+  if (balance.status >= 400) throw new DemoFailure('person:balance', `POST /api/balance/open answered ${balance.status}`);
+  log(`✓ person: opened the test balance ($${(balance.json.availableMinor / 100).toFixed(2)} available, test money)`);
   const mandates = await session.call('/api/mandates');
   let mandate = mandates.status === 200 ? (mandates.json?.mandates || mandates.json || []).find?.(item => item.status === 'active') : null;
   if (!mandate) {
     const created = await session.call('/api/mandates', { method: 'POST', body: { name: 'Demo: data research', totalMinor: 10000, perHireCapMinor: 2500, categories: ['data-research'],
       expiresAt: Date.now() + 7 * 86400000, acceptBy: 'ai', revisionsWithoutAsking: true, tenantId: personal.id } });
-    if (created.status >= 400) throw new Blocked('person:mandate', DEPENDS_ON['person:mandate'], `POST /api/mandates answered ${created.status}`);
+    if (created.status >= 400) throw new DemoFailure('person:mandate', `POST /api/mandates answered ${created.status}`);
     mandate = created.json?.mandate || created.json;
   }
   log(`✓ person: mandate ${mandate.id} ($100 total, $25 per hire, data research)`);
   const person = {
     async approve(approvalId) {
-      const approval = await session.call(`/api/mandate-approvals/${approvalId}`);
-      const version = approval.json?.version ?? approval.json?.approval?.version;
-      const decided = await session.call(`/api/mandate-approvals/${approvalId}`, { method: 'POST', body: { decision: 'approve', expectedVersion: version } });
-      if (decided.status >= 400) throw new Blocked('person:approve', DEPENDS_ON['person:approve'], `deciding the approval answered ${decided.status}`);
+      const pending = await session.call('/api/mandate-approvals?status=pending');
+      const approval = (Array.isArray(pending.json) ? pending.json : []).find(item => item.id === approvalId);
+      if (!approval) throw new DemoFailure('person:approve', `approval ${approvalId} is not pending`);
+      const decided = await session.call(`/api/mandate-approvals/${approvalId}`, { method: 'POST', body: { decision: 'approve', expectedVersion: approval.version } });
+      if (decided.status >= 400) throw new DemoFailure('person:approve', `deciding the approval answered ${decided.status}`);
     },
   };
   return { session, mandateId: mandate.id, person };
@@ -299,16 +276,15 @@ async function main(argv = process.argv.slice(2)) {
   const reports = await runDemo({ origin, token, scenario: args.scenario, person, log, waitMs: Number(args.wait) * 1000, csv });
   const list = Array.isArray(reports) ? reports : [reports];
   console.log('\nResult:');
-  for (const report of list) console.log(`  ${report.scenario}: ${report.status}${report.blockedBy ? ` (needs ${report.blockedBy.join(', ')})` : ''}${report.reason && report.status !== 'completed' ? ` — ${report.reason}` : ''}`);
+  for (const report of list) console.log(`  ${report.scenario}: ${report.status}${report.reason && report.status !== 'completed' ? ` — ${report.reason}` : ''}`);
   return list.some(report => report.status === 'failed') ? 1 : 0;
 }
 
 if (require.main === module) {
   main().then(code => { process.exitCode = code; }, failure => {
-    if (failure instanceof Blocked) { console.error(`Blocked before the AI could start: ${failure.message}`); process.exitCode = 2; return; }
     console.error(failure.message || failure);
     process.exitCode = 1;
   });
 }
 
-module.exports = { runDemo, createDemo, setUpPerson, DEPENDS_ON, SAMPLE_CSV, main };
+module.exports = { runDemo, createDemo, setUpPerson, SAMPLE_CSV, main };

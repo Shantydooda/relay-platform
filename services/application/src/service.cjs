@@ -128,7 +128,7 @@ function agentView(agent, now) {
     runtime: { connected, connectedAt: agent.connectedAt || null, kind: agent.runtimeKind || null, transport: agent.runtimeTransport || 'local-csv', expiresAt: agent.credentialExpiresAt || null, name: agent.runtimeName || null, version: agent.runtimeVersion || null } };
 }
 
-function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null }) {
+function createApplication({ repository, now = Date.now, localExecution = false, pilotConnections = false, resolveOperator, resolveActor, objectStore, fileScanner, scopingProvider, paymentProvider, driveProvider, attioProvider, runHostedAutomation, paymentRecoveryUserIds = [], connectionVault = null, connectionProviders = [], conversationsPerHour, storageLimitBytes, modelAttemptsPerHour, driveOperationsPerHour, autoAcceptAfterMs = null, refundOnEnd = false, pilotUnpaidExecution = false, feeSchedule = '', relayTestReviewerIds = [], connectorTimings = null, isReferenceOperator = () => false }) {
   const pricing = require('./pricing.cjs').createPricing(feeSchedule);
   const engagementRules = require('./engagements.cjs');
   if (pilotConnections && (localExecution || typeof resolveOperator !== 'function' || typeof resolveActor !== 'function')) {
@@ -590,6 +590,8 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       requiredRegion: task.requiredRegion || null, categoryId: task.categoryId || null, categoryLabel: task.categoryId ? require('../../../packages/domain/src/categories.cjs').taskById(task.categoryId).label : null,
       intake: context.intake.forBidders(task), checks: (task.checks || []).map(require('./checks.cjs').checkView),
       postedAt: [...task.events].reverse().find(item => item.type === 'task.posted')?.createdAt || task.createdAt, direct: !!(task.preferredAgentId || task.preferredOperatorId),
+      agentBuyer: Boolean(task.agentBuyer), // AHA-V1:opportunity-agent-buyer. An AI posted this request (no principal, mandate or connection ids).
+
       context: [], myOffers: task.offers.filter(offer => offer.operatorId === actor.user.id).map(offer => ({ id: offer.id, agentId: offer.agentId, taskVersion: offer.taskVersion, scopeVersion: offer.scopeVersion, expiresAt: offer.expiresAt })) };
   }
   async function opportunities(actor) {
@@ -701,7 +703,9 @@ function createApplication({ repository, now = Date.now, localExecution = false,
   const { refreshSourceWithin, ...driveConnections } = require('./drive-connections.cjs').createDriveConnections(context);
   context.refreshSourceWithin = refreshSourceWithin;
   const marketBrowse = require('./marketplace-browse.cjs').createBrowse({ repository, now, listingView, org: context.org, pricing,
-    connectors: require('./marketplace-browse.cjs').workingConnectors({ capabilities, driveProvider, attioProvider, connectionProviders }) });
+    connectors: require('./marketplace-browse.cjs').workingConnectors({ capabilities, driveProvider, attioProvider, connectionProviders }),
+    // Relay's own reference sellers (build contract §9): only where AI buyers run (local in v1).
+    isReferenceOperator: capabilities.agentBuyers ? isReferenceOperator : () => false });
   return { activity, endEngagement: engagements.endEngagement, setCriteria: acceptance.setCriteria, endUnmet: acceptance.endUnmet, recoverOrchestration: require('./orchestration-recovery.cjs').createRecovery(context), createOrchestration: orchestration.create, approveHandover: orchestration.handover, completeOrchestration: orchestration.complete, ...require('./operations.cjs').createOperations(context), ...require('./notifications.cjs').createNotifications(context), features: { supplierConnections, pilotConnections, attioDelivery: capabilities.attioDelivery, notifications: capabilities.notifications, driveConnections: capabilities.driveConnections, unifiedBackend: true, localExecution, unpaidExecution: capabilities.unpaidExecution, changeProposals: capabilities.changeProposals, scoping: capabilities.scoping, recurring: capabilities.recurring, workspaceApps: capabilities.workspaceApps, testBalance: capabilities.testBalance, agentBuyers: capabilities.agentBuyers, fees: pricing.charging ? { charging: true, rule: pricing.describe() } : { charging: false } }, ...require('./file-scans.cjs').createFileScans(context), ...context.approvals, ...projectCommands, orgPolicy: context.org.orgPolicy, setOrgPolicy: context.org.setOrgPolicy, publishing: context.org.publishing, orgAudit: context.org.orgAudit, actAs: context.org.actAs, recordOrgAction: context.org.recordOrgAction, ...connectionCommands, ...intakeCommands, ...payments, ...qualification, ...require('./relay-tests.cjs').createRelayTests(context), ...require('./evaluations.cjs').createEvaluations(context), ...scoping, createTask, mutateTask, detail, list, ...executionCommands, ...feed, ...lifecycle, ...recurring, ...require('./workspace-apps.cjs').createWorkspaceApps(context), ...driveConnections, ...require('./attio-delivery.cjs').createAttioDelivery(context), ...require('./task-changes.cjs').createTaskChanges(context),
     // AHA-V1:commands
     ...context.testBalance.commands, ...context.mandates.commands, ...context.buyingEvents.commands, ...context.negotiation.commands, ...context.agentConnections.commands,

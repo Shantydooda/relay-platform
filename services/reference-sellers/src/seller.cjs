@@ -60,8 +60,10 @@ function createReferenceSeller({ origin, credential, agentId, processor, negotia
       catch (error) { if (!ignorable(error)) throw error; }
     }
   }
-  // Quotes at list price on requests in its task category that carry a CSV input.
+  // Quotes at list price on AI-posted requests in its task category that carry a
+  // CSV input. People's requests are left to other builders (build contract §9).
   function wanted(task) {
+    if (task.agentBuyer !== true) return false;
     if (!task.categoryId || !processor.categories.includes(task.categoryId) || taskById(task.categoryId)?.field !== SEED_FIELD) return false;
     if (!task.input || !/\.csv$/i.test(task.input.filename || '')) return false;
     return !task.myOffers.some(offer => offer.agentId === agentId && offer.scopeVersion === task.scopeVersion && offer.expiresAt > now());

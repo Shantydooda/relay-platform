@@ -1,8 +1,8 @@
 'use strict';
 // A disposable local Relay on a real 127.0.0.1 port (in-memory SQLite, local
-// identity), plus a principal whose AI buys under a mandate. Until WS4 lands, the
-// AI actor is built directly as { ...principal, agent } over a mandate document
-// (build contract WS2 "Stubs"); the principal posts the AI's request.
+// identity), plus a principal whose AI buys under a mandate. The AI is a real
+// connection (OAuth consent and token through the store); the principal posts
+// the AI's request and hires through the web path.
 const { randomUUID } = require('node:crypto');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -11,6 +11,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { openDatabase } = require('../../../poc-api/src/database.cjs');
 const { createUnifiedLocalStore } = require('../../../poc-api/src/unified-store.cjs');
 const { createApp } = require('../../../poc-api/src/app.cjs');
+const { connectAi } = require('../../../application/test/helpers/ai-connection.cjs');
 
 async function startLocalRelay(t, port) {
   const authDb = openDatabase(':memory:');
@@ -41,11 +42,10 @@ async function startLocalRelay(t, port) {
   async function principalWithAi({ perHireCapMinor = 2500, totalMinor = 10000 } = {}) {
     const principal = await account('Principal');
     const tenantId = principal.actor.memberships[0].id;
-    const mandateId = randomUUID(), connectionId = randomUUID(), now = Date.now();
-    await store.repository.transaction('fixture-mandate', repo => repo.save('mandate', { id: mandateId, ownerId: principal.actor.user.id, tenantId, status: 'active', version: 1,
-      name: 'Demo mandate', totalMinor, perHireCapMinor, categories: ['data-research'], expiresAt: now + 30 * 86400000, acceptBy: 'ai', revisionsWithoutAsking: true,
-      connectionId, createdAt: now, updatedAt: now, pausedAt: null, revokedAt: null }));
-    const ai = { ...principal.actor, agent: Object.freeze({ connectionId, mandateId, tokenId: randomUUID(), scopes: ['buy'] }) };
+    const mandate = await store.createMandate(principal.actor, { name: 'Demo mandate', totalMinor, perHireCapMinor, categories: ['data-research'],
+      expiresAt: Date.now() + 30 * 86400000, acceptBy: 'ai', revisionsWithoutAsking: true, tenantId }, randomUUID());
+    const mandateId = mandate.id;
+    const { actor: ai, connectionId } = await connectAi(store, principal.actor, mandateId);
     const version = async taskId => (await store.detail(principal.actor, taskId)).task.version;
     // The AI posts a request with a CSV; the principal posts it (WS4 lets the AI post itself).
     async function aiRequest({ categoryId, csv, title = 'Clean my clinic list', brief = 'Deduplicate and tidy this CSV for a market brief.' }) {

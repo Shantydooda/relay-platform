@@ -414,7 +414,7 @@
                       },
                       "csv_text": {
                         "type": "string",
-                        "description": "Preferred: the CSV as UTF-8 text. The server encodes it. At most 400 000 bytes (stored files: 256 KiB today, see docs/Buyer-Agent-API.md)."
+                        "description": "Preferred: the CSV as UTF-8 text. The server encodes it. At most 262 144 bytes (256 KiB, the stored-file limit); 413 INPUT_TOO_LARGE above."
                       },
                       "base64": {
                         "type": "string",
@@ -978,7 +978,7 @@
                   },
                   "csv_text": {
                     "type": "string",
-                    "description": "Preferred: the CSV as UTF-8 text. The server encodes it. At most 400 000 bytes (stored files: 256 KiB today, see docs/Buyer-Agent-API.md)."
+                    "description": "Preferred: the CSV as UTF-8 text. The server encodes it. At most 262 144 bytes (256 KiB, the stored-file limit); 413 INPUT_TOO_LARGE above."
                   },
                   "base64": {
                     "type": "string",

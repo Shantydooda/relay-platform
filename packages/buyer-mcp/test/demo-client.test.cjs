@@ -1,47 +1,48 @@
 'use strict';
-// WS5: the Claude-like demo client (scripts/demo-client.cjs) against a real local
-// Relay. On this branch WS1–WS3 are still stubs, so the test proves:
-// - the smoke scenario (WS0 + WS4 + WS5 only) completes, reading only tool results;
-// - scenarios that need WS1–WS3 stop as "blocked" and name the missing workstream
-//   instead of failing or pretending;
-// - the CLI's person set-up reports what it needs.
-// The full story runs at integration (services/poc-api/test/agent-buying-demo.test.cjs).
+// WS5's Claude-like demo client (scripts/demo-client.cjs) against a real local Relay
+// with Relay's reference sellers running in-process (integration step 4). It proves:
+// - every scenario (smoke, happy, walk-away, over-cap) completes, reading only tool results;
+// - the CLI's person set-up opens the $200 test balance and creates the mandate.
+// The assertion-heavy version of the same story is services/poc-api/test/agent-buying-demo.test.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { connectWithSession } = require('../src/client.cjs');
-const { runDemo, setUpPerson, DEPENDS_ON } = require('../scripts/demo-client.cjs');
-const { startLocalRelay } = require('./helpers/local-relay.cjs');
+const { runDemo, setUpPerson } = require('../scripts/demo-client.cjs');
+const { freePort } = require('./helpers/local-relay.cjs');
+const { startAgentBuying } = require('../../../services/poc-api/test/helpers/agent-buying-flow.cjs');
 
-test('the demo client runs the smoke scenario end to end and reports blocked scenarios by workstream', async t => {
-  const relay = await startLocalRelay(t);
-  const { tokens } = await connectWithSession({ origin: relay.origin, session: relay.session, mandateId: relay.mandateId });
+test('the demo client runs every scenario end to end against the reference sellers', { timeout: 120000 }, async t => {
+  const relay = await startAgentBuying(t, { port: await freePort() });
+  // The sellers run their own loops, as `npm run sellers:local` does.
+  const loops = relay.runtimes.map(item => item.runtime.run());
+  t.after(async () => { for (const item of relay.runtimes) item.runtime.stop(); await Promise.all(loops); });
+
+  const { session, mandateId, person } = await setUpPerson({ origin: relay.origin });
+  const { tokens } = await connectWithSession({ origin: relay.origin, session, mandateId });
   const lines = [];
-  const smoke = await runDemo({ origin: relay.origin, token: tokens.access_token, scenario: 'smoke', log: line => lines.push(line), pollMs: 10, waitMs: 200 });
-  assert.equal(smoke.status, 'completed', smoke.reason);
-  assert.deepEqual(smoke.steps.map(step => step.step), ['initialize', 'tools/list', 'get_mandate', 'search_agents', 'request_quotes', 'get_job', 'list_offers', 'cancel_job']);
-  assert.ok(smoke.steps.filter(step => step.step !== 'get_mandate').every(step => step.ok), JSON.stringify(smoke.steps));
-  // get_mandate is WS2's read: it answers once WS2 lands, and the run says what it needs until then.
-  const mandate = smoke.steps.find(step => step.step === 'get_mandate');
-  assert.ok(mandate.ok || mandate.code === 'NOT_IMPLEMENTED');
-  assert.deepEqual(mandate.dependsOn, ['WS1', 'WS2']);
-  // The task really exists and was cancelled: the client acted only through tools.
-  const cancelled = smoke.steps.find(step => step.step === 'cancel_job');
-  assert.match(cancelled.summary, /cancelled/);
+  const reports = await runDemo({ origin: relay.origin, token: tokens.access_token, scenario: 'all', person, log: line => lines.push(line), pollMs: 20, waitMs: 30000 });
+  assert.deepEqual(reports.map(report => [report.scenario, report.status, report.reason || '']), [
+    ['smoke', 'completed', ''], ['happy', 'completed', ''], ['walk-away', 'completed', ''], ['over-cap', 'completed', '']], lines.join('\n'));
 
-  // The story scenarios need reference sellers (WS3) and browse rows that carry acceptAiBuyers.
-  const all = await runDemo({ origin: relay.origin, token: tokens.access_token, scenario: 'all', log: () => {}, pollMs: 10, waitMs: 200 });
-  assert.deepEqual(all.map(report => report.scenario), ['smoke', 'happy', 'walk-away', 'over-cap']);
-  assert.equal(all[0].status, 'completed');
-  for (const report of all.slice(1)) {
-    assert.equal(report.status, 'blocked', `${report.scenario}: ${report.reason}`);
-    assert.ok(report.blockedBy.includes('WS3'), `${report.scenario} names WS3: ${report.blockedBy}`);
-  }
-  assert.equal(all[1].steps.at(-1).step, 'search_agents', 'happy stops at search: no agents take AI buyers yet');
-  assert.ok(DEPENDS_ON.search_agents.includes('INTEGRATION'));
+  const [smoke, happy, walkAway, overCap] = reports;
+  assert.deepEqual(smoke.steps.map(step => step.step), ['initialize', 'tools/list', 'get_mandate', 'search_agents', 'request_quotes', 'get_job', 'list_offers', 'cancel_job']);
+  assert.match(smoke.steps.at(-1).summary, /cancelled/);
+  assert.ok(happy.steps.some(step => step.step === 'counter_offer' && step.ok));
+  assert.ok(happy.steps.some(step => step.step === 'accept_delivery' && step.ok));
+  assert.ok(walkAway.steps.some(step => step.step === 'walk away' && step.ok));
+  assert.ok(overCap.steps.some(step => step.step === 'person:approve' && step.ok), 'the person approved the over-cap hire');
+  // $22 (happy) + $18 (walk-away) + $40 (over-cap, approved) of test money spent; $120 left.
+  const balance = await session.call('/api/balance');
+  assert.deepEqual([balance.json.availableMinor, balance.json.heldMinor, balance.json.settledMinor], [12000, 0, 8000]);
+  assert.equal((await relay.ledger()).balanced, true);
 });
 
-test('the CLI person set-up says which workstream it is waiting for', async t => {
-  const relay = await startLocalRelay(t);
-  // The test balance route is WS1's; until it lands the set-up stops before the AI starts.
-  await assert.rejects(setUpPerson({ origin: relay.origin }), error => error.step === 'person:balance' && error.dependsOn.includes('WS1'));
+test('the CLI person set-up opens the test balance and creates the mandate', async t => {
+  const relay = await startAgentBuying(t, { port: await freePort(), sellers: [] });
+  const logged = [];
+  const { session, mandateId } = await setUpPerson({ origin: relay.origin, log: line => logged.push(line) });
+  assert.equal((await session.call('/api/balance')).json.availableMinor, 20000);
+  const mandate = (await session.call(`/api/mandates/${mandateId}`)).json;
+  assert.deepEqual([mandate.totalMinor, mandate.perHireCapMinor, mandate.categories, mandate.acceptBy], [10000, 2500, ['data-research'], 'ai']);
+  assert.ok(logged.some(line => /test balance \(\$200\.00 available, test money\)/.test(line)), logged.join('\n'));
 });

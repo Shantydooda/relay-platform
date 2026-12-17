@@ -112,7 +112,7 @@ function ui(extra = {}, responses = RESPONSES) {
       calls.push(path);
       if (path.startsWith('/api/oauth/authorize-info')) return responses.consent || consentInfo();
       if (path.endsWith('/receipt')) return responses.receipt || receipt;
-      if (!(path in responses)) { const error = new Error('Not implemented'); error.status = 501; throw error; }
+      if (!(path in responses)) { const error = new Error('Endpoint not found.'); error.status = 404; throw error; }
       return responses[path];
     },
     command: async (path, method, body) => {
@@ -269,9 +269,9 @@ test('a paused mandate offers Resume; an empty account is pointed to Connect to 
   assert.doesNotMatch(empty.html, /waiting for your approval/);
 });
 
-test('a backend that isn’t built yet shows a plain message, not a broken page', async () => {
+test('a server without AI buying shows a plain message, not a broken page', async () => {
   const { html } = await open('/ai', {}, { '/api/balance': balance });
-  assert.match(html, /AI activity isn’t switched on on this server yet/);
+  assert.match(html, /AI activity isn’t available on this server\./);
   assert.match(html, /\$148\.00/);
 });
 

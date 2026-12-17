@@ -1,7 +1,7 @@
 'use strict';
 // WS3: negotiation on Commission it requests (build contract §2.10, §3.4, §6), on
 // both storage adapters. Counters are made by an AI actor built directly as
-// { ...principal, agent } over a mandate document (WS2 "Stubs"); sellers answer
+// { ...principal, agent } over a mandate document (application level, no access guard); sellers answer
 // through the supplier principal exactly as the Supplier API does. Hiring uses
 // the principal's select + authorizeLocal('test-balance'), the path acceptOffer
 // (WS2) reuses.
@@ -161,7 +161,7 @@ for (const adapter of ['sqlite', 'postgres']) {
     await assert.rejects(f.respond(s, t2, o2, { action: 'counter', amountMinor: 2600, round: 1 }), { code: 'DISCOUNT_LIMIT' });
     await assert.rejects(f.respond(s, t2, o2, { action: 'accept', round: 1 }), { code: 'DISCOUNT_LIMIT' });
     assert.equal((await f.respond(s, t2, o2, { action: 'decline', round: 1 })).negotiation.status, 'declined');
-    await assert.rejects(f.counter(f.ai, t2, o2, { amountMinor: 1600 }), { code: 'NOT_YOUR_TURN' }, 'a declined negotiation takes no more counters');
+    await assert.rejects(f.counter(f.ai, t2, o2, { amountMinor: 1600 }), { code: 'NEGOTIATION_DECLINED' }, 'a declined negotiation takes no more counters');
     assert.equal((await f.offerOf(t2, o2)).amountMinor, 3000, 'a decline leaves the last seller price, which the buyer may still accept');
   });
 

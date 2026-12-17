@@ -3,10 +3,9 @@
 // receipts and the web hire, on a real localhost server with local identity and
 // in-memory SQLite. Ports 4255–4258 (WS2); never 4180.
 //
-// The AI side has no HTTP route until WS4 lands, so the AI actor is built as
-// { ...principal, agent } and calls the store directly (contract WS2 "Stubs").
-// helpers/mandate-fixture.cjs supplies the WS1 stand-in while WS1 is a stub.
-require('../../application/test/helpers/mandate-fixture.cjs');
+// The AI actor is a real connection (helpers/ai-connection.cjs) calling the
+// store directly; the MCP and /v1/buyer paths are covered elsewhere.
+const { connectAi } = require('../../application/test/helpers/ai-connection.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
@@ -49,6 +48,7 @@ async function seller(server) {
   const credential = await store.issueSupplierCredential(builder.actor, agentId, { expectedVersion: (await agent()).version, expiresInSeconds: 3600 }, randomUUID());
   const client = createSupplierClient({ origin, token: credential.token });
   await client.heartbeat({ runtimeName: 'QA cleaner', runtimeVersion: '1' });
+  await store.setNegotiationRules(builder.actor, agentId, { floorMinor: 100, maxDiscountPct: 90, acceptAiBuyers: true, expectedVersion: (await agent()).version }, randomUUID());
   const capabilityId = (await agent()).capabilities[0].id;
   const quote = (taskId, amountMinor, expectedVersion = 2) => client.quote(taskId, { agentId, capabilityId, expectedVersion, amountMinor, deliveryMinutes: 30, proposal: 'Cleaned CSV.' }, randomUUID());
   return { builder, quote };
@@ -79,7 +79,7 @@ test('principal routes: mandates, approval decision, receipt, AI activity and th
   assert.equal((await request(`/api/mandates/${mandate.id}`, stranger)).status, 404);
 
   // The AI asks for a $40 hire; the principal approves on the web; the AI hires.
-  const ai = { ...principal.actor, agent: Object.freeze({ connectionId: randomUUID(), mandateId: mandate.id, tokenId: randomUUID(), scopes: ['buy'] }) };
+  const { actor: ai } = await connectAi(store, principal.actor, mandate.id);
   const { taskId } = await store.createTask(ai, { title: 'Summarize a CSV', brief: 'Profile this data.', categoryId: 'data-cleanup' }, randomUUID());
   await store.mutateTask(principal.actor, taskId, 'post', { expectedVersion: 1 }, randomUUID());
   const { offerId } = await quote(taskId, 4000);
@@ -105,16 +105,17 @@ test('principal routes: mandates, approval decision, receipt, AI activity and th
   assert.equal((await request(`/api/tasks/${taskId}/receipt`, stranger)).status, 404);
   const activity = await request('/api/ai-activity', principal);
   assert.equal(activity.status, 200);
-  assert.deepEqual(activity.body.connections, [], 'no connection records until WS4');
+  assert.deepEqual(activity.body.connections.map(item => [item.mandate.id, item.heldMinor, item.spentMinor]), [[mandate.id, 4000, 0]]);
   assert.equal(activity.body.pendingApprovals, 0);
 
   // Pause and revoke through the routes.
-  const paused = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'paused', expectedVersion: 2 });
+  // Connecting the AI stamped the mandate (version 3).
+  const paused = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'paused', expectedVersion: 3 });
   assert.deepEqual([paused.status, paused.body.state], [200, 'paused']);
   await assert.rejects(store.createTask(ai, { title: 'More', brief: 'Another CSV.', categoryId: 'data-cleanup' }, randomUUID()), { code: 'MANDATE_PAUSED' });
-  const conflict = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'active', expectedVersion: 2 });
+  const conflict = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'active', expectedVersion: 3 });
   assert.deepEqual([conflict.status, conflict.body.error.code], [409, 'VERSION_CONFLICT']);
-  const revoked = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'revoked', expectedVersion: 3 });
+  const revoked = await request(`/api/mandates/${mandate.id}/status`, principal, { status: 'revoked', expectedVersion: 4 });
   assert.equal(revoked.body.state, 'revoked');
 
   // The principal hires on their own request with test money: /api/tasks/:id/hire.

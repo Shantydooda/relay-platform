@@ -98,6 +98,9 @@ function buyerCounterRefusal(offer, counter, now) {
   const status = statusAt(offer, now);
   if (!status) return 'NEGOTIATION_UNAVAILABLE';
   if (status === 'expired') return 'OFFER_EXPIRED';
+  // Terminal for counters: the buyer may still accept the current price (§6).
+  if (status === 'declined') return 'NEGOTIATION_DECLINED';
+  if (status === 'agreed') return 'NEGOTIATION_AGREED';
   if (!['open', 'awaiting_buyer'].includes(status)) return 'NOT_YOUR_TURN';
   if (offer.negotiation.buyerRounds >= MAX_ROUNDS_PER_SIDE) return 'ROUNDS_EXHAUSTED';
   const deliveryMinutes = counter.deliveryMinutes ?? offer.deliveryMinutes;
