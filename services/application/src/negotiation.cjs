@@ -49,11 +49,12 @@ function negotiable(task, offer = null) {
     !task.scheduleId && !task.recurringScheduleId && !offer?.milestones && !offer?.packageId;
 }
 
-// Whether a negotiation can still move: the offer is for the current scope, the
-// task is open and nothing else has been chosen or hired.
+// Whether a negotiation can still move: the offer is for the current scope and
+// the task is open and not hired. Selecting another offer doesn't end it (C3): an
+// AI may wait on its person's approval for one offer while haggling on another,
+// and accept_offer re-selects whichever offer it finally hires.
 function live(task, offer) {
-  return task.status === 'posted' && !task.assignment && !task.engagement && offer.scopeVersion === task.scopeVersion &&
-    (!task.selectedOfferId || task.selectedOfferId === offer.id);
+  return task.status === 'posted' && !task.assignment && !task.engagement && offer.scopeVersion === task.scopeVersion;
 }
 
 // The index row for one offer: its negotiation status, or `closed` once it can't move.
@@ -170,6 +171,7 @@ function createNegotiation(context) {
         pricing.priced(offer);
         event(task, actor.user.id, 'offer.agreed', time, offer.id);
       }
+      await context.mandates.keepApprovalExtension(repo, task, offer); // C6
       await saveTaskWithIndex(repo, task);
       await recordEvent(repo, task, { connectionId: actor.agent?.connectionId || null, actor: by, type: 'offer.countered', amountMinor: counter.amountMinor, offerId: offer.id,
         data: { round, deliveryMinutes: counter.deliveryMinutes } });
@@ -240,6 +242,7 @@ function createNegotiation(context) {
       const round = offer.negotiation.buyerRounds;
       rules.applySellerResponse(offer, response, { now: time, ttlMs: offerTtlMs(task, agent) });
       if (body.action !== 'decline') pricing.priced(offer);
+      await context.mandates.keepApprovalExtension(repo, task, offer); // C6
       const type = { accept: 'offer.accepted_by_seller', decline: 'offer.declined', counter: 'offer.seller_countered' }[body.action];
       touch(task, time); event(task, principal.actor.user.id, type === 'offer.accepted_by_seller' ? 'offer.agreed' : type, time, offer.id);
       await saveTaskWithIndex(repo, task);

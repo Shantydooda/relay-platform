@@ -1,7 +1,7 @@
 'use strict';
 
-const { resolve, join } = require('node:path');
-const { existsSync, readFileSync, statSync, writeFileSync } = require('node:fs');
+const { resolve, join, dirname } = require('node:path');
+const { existsSync, readFileSync, statSync, writeFileSync, mkdirSync } = require('node:fs');
 const { openDatabase } = require('./database.cjs');
 const { openApplicationDatabase } = require('../../application/src/sqlite.cjs');
 const { openLocalPostgres } = require('../../application/src/postgres.cjs');
@@ -47,6 +47,8 @@ async function start() {
     // Buyer connections: credentials are sealed with a key kept outside the database,
     // in a private local file created on first start (docs/specs/Buyer-Connections.md).
     const connectionKeyPath = resolve(__dirname, '../../../.poc-data/connections.json');
+    // Q21: a fresh clone may have no .poc-data yet (the database can live elsewhere).
+    mkdirSync(dirname(connectionKeyPath), { recursive: true, mode: 0o700 });
     if (!existsSync(connectionKeyPath)) writeFileSync(connectionKeyPath, JSON.stringify({ encryptionKey: require('node:crypto').randomBytes(32).toString('hex') }), { mode: 0o600 });
     if (statSync(connectionKeyPath).mode & 0o077) throw new Error('Connection key file must be private (chmod 600).');
     const connectionVault = require('../../connectors/src/vault.cjs').createVault(JSON.parse(readFileSync(connectionKeyPath, 'utf8')).encryptionKey);
@@ -113,8 +115,15 @@ async function start() {
     throw error;
   }
 }
-if (require.main === module) start().catch(() => {
+// The cause is printed as its code and message only (Q21): never a stack, a config value or a secret.
+function startupCause(error) {
+  const code = typeof error?.code === 'string' ? error.code : null;
+  const message = typeof error?.message === 'string' ? error.message.split('\n')[0].slice(0, 300) : 'unknown error';
+  return code ? `${code}: ${message}` : message;
+}
+if (require.main === module) start().catch(error => {
   console.error('Relay startup failed. Check local storage, migration status and optional local-model/connector configuration. No fallback database was selected.');
+  console.error(`Cause: ${startupCause(error)}`);
   process.exitCode = 1;
 });
-module.exports = { start };
+module.exports = { start, startupCause };

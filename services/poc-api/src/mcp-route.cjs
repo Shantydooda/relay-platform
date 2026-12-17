@@ -17,7 +17,8 @@
 const { HttpError } = require('../../../packages/contracts/src/input.cjs');
 const { createMcpHandler } = require('../../../packages/buyer-mcp/src/server.cjs');
 const { SUPPORTED_PROTOCOL_VERSIONS, ERRORS, error: rpcError } = require('../../../packages/buyer-mcp/src/protocol.cjs');
-const { buyerOperations } = require('./buyer-api.cjs');
+const { buyerOperations, authBudget, authFailed } = require('./buyer-api.cjs');
+const { clientAddress } = require('./oauth-routes.cjs');
 
 const handlers = new WeakMap();
 function handlerFor(store) {
@@ -36,7 +37,7 @@ function mediaType(req) {
   return (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
 }
 
-async function mcpRoute({ req, res, url, store, send, jsonBody, expected }) {
+async function mcpRoute({ req, res, url, store, send, jsonBody, expected, trustProxy = false }) {
   if (url.pathname !== '/mcp' || !store.features?.agentBuyers) return false;
   const requestId = res.getHeader('X-Request-Id');
   const refuse = (status, code, message, rpcCode = ERRORS.INVALID_REQUEST) => {
@@ -53,13 +54,20 @@ async function mcpRoute({ req, res, url, store, send, jsonBody, expected }) {
   }
 
   const token = bearer(req);
+  const address = clientAddress(req, trustProxy);
   let principal;
   try {
+    // AHA-SEC-3: an address with too many failed authentications is refused first.
+    authBudget(store, address);
     if (!token) throw new HttpError(401, 'TOKEN_REQUIRED', 'Send the access token as a Bearer token.');
     principal = await store.buyerPrincipal(token);
   } catch (failure) {
     if (!(failure instanceof HttpError)) throw failure;
-    if (failure.status === 401) res.setHeader('WWW-Authenticate', challenge(expected, token ? ', error="invalid_token"' : ''));
+    if (failure.status === 401) {
+      authFailed(store, address);
+      res.setHeader('WWW-Authenticate', challenge(expected, token ? ', error="invalid_token"' : ''));
+    }
+    if (failure.status === 429 && failure.retryAfterSeconds) res.setHeader('Retry-After', String(failure.retryAfterSeconds));
     return refuse(failure.status, failure.code, failure.message);
   }
 

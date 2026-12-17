@@ -150,15 +150,27 @@ function remainingMinor(mandate, usage) { return Math.max(0, mandate.totalMinor 
 // What a hire costs the principal: the buyer total (price plus any fee).
 function hireAmount(offer) { return offer?.totalMinor ?? offer?.amountMinor; }
 
-// evaluateHire(mandate, usage, agent, offer) → { allowed, reasons }. Limits only:
+// The field of the request itself (AHA-SEC-1): the buyer's category decides which
+// mandate category a hire falls under, never the seller's choice of capability.
+function requestField(task) {
+  const found = task?.categoryId ? taskById(task.categoryId) : null;
+  if (!found || found.id === 'other' || found.field === 'other') return null;
+  return found.field;
+}
+
+// evaluateHire(mandate, usage, agent, offer, task) → { allowed, reasons }. Limits only:
 // the mandate's state is a hard stop the caller checks first (stateRefusal).
 // Every reason is approvable by the principal; none overrides the balance.
-function evaluateHire(mandate, usage, agent, offer) {
+// With `task`, the category check uses the request's field (AHA-SEC-1), and the
+// quoted capability must be in that same field; without it (older callers and
+// pure tests), the capability's field alone decides.
+function evaluateHire(mandate, usage, agent, offer, task = undefined) {
   const amount = hireAmount(offer);
   if (!Number.isSafeInteger(amount) || amount < 0) throw new TypeError('A hire needs a priced offer.');
-  const field = hireField(agent, offer);
+  const capabilityField = hireField(agent, offer);
+  const field = task === undefined ? capabilityField : requestField(task);
   const reasons = [];
-  if (!field || !mandate.categories.includes(field)) reasons.push('CATEGORY');
+  if (!field || !mandate.categories.includes(field) || capabilityField !== field) reasons.push('CATEGORY');
   if (amount > mandate.perHireCapMinor) reasons.push('PER_HIRE_CAP');
   if (amount > mandate.totalMinor - usedMinor(usage)) reasons.push('MANDATE_REMAINING');
   return { allowed: reasons.length === 0, reasons: HIRE_REASONS.filter(reason => reasons.includes(reason)), amountMinor: amount, field };
@@ -168,6 +180,13 @@ function evaluateHire(mandate, usage, agent, offer) {
 function readySubmission(task) {
   const submission = task?.submissions?.at(-1);
   return task?.assignment?.status === 'buyer_review' && submission?.status === 'ready';
+}
+
+// Any delivery made on the current hire, whatever its status now.
+function hasDelivered(task) {
+  if (!task?.assignment) return false;
+  const assignmentId = task.assignment.id;
+  return (task.submissions || []).some(item => !item.assignmentId || !assignmentId || item.assignmentId === assignmentId);
 }
 
 // evaluateReview(mandate, task, action, now) → { allowed, code, message } for an
@@ -181,9 +200,11 @@ function evaluateReview(mandate, task, action, now) {
   if (action === 'request-revision' && (!mandate.revisionsWithoutAsking || (task.agentBuyer?.revisionsUsed || 0) >= MAX_AI_REVISIONS)) {
     return { allowed: false, code: 'PRINCIPAL_MUST_DECIDE', message: 'Your person decides on further revisions. They decide this in Relay.' };
   }
-  // An AI can't take the delivery and then cancel to get the hold back.
-  if (action === 'cancel' && readySubmission(task)) {
-    return { allowed: false, code: 'PRINCIPAL_MUST_DECIDE', message: 'A delivery is ready for review. Your person decides this in Relay.' };
+  // An AI can't take the delivery and then cancel to get the hold back (C2): once
+  // the seller has delivered anything on this hire, even if a revision was asked
+  // for since, only the person can cancel.
+  if (action === 'cancel' && hasDelivered(task)) {
+    return { allowed: false, code: 'PRINCIPAL_MUST_DECIDE', message: 'The seller has already delivered on this job. Your person decides this in Relay.' };
   }
   return { allowed: true, code: null, message: null };
 }
@@ -198,9 +219,23 @@ function approvalStatus(approval, fingerprint, now) {
   return approval.status;
 }
 
+// Whether an approval still covers a hire's current verdict (C1). The principal
+// approved specific reasons: every reason the hire breaks now must be one they
+// approved. When they approved going over the remaining budget, the remaining
+// amount they saw when deciding must not have shrunk since.
+function approvalCovers(approval, verdict, remainingNowMinor) {
+  const granted = new Set(approval?.reasons || []);
+  if (!(verdict?.reasons || []).every(reason => granted.has(reason))) return false;
+  if (verdict.reasons.includes('MANDATE_REMAINING')) {
+    const seen = approval.remainingAtDecisionMinor;
+    if (!Number.isSafeInteger(seen) || !Number.isSafeInteger(remainingNowMinor) || remainingNowMinor < seen) return false;
+  }
+  return true;
+}
+
 module.exports = {
   hireField, hireFingerprint, hireTerms, FINGERPRINT_FIELDS,
-  validateMandate, evaluateHire, evaluateReview, mandateState, stateRefusal, approvalStatus,
-  usedMinor, remainingMinor, hireAmount, readySubmission, MandateRuleError,
+  validateMandate, evaluateHire, evaluateReview, mandateState, stateRefusal, approvalStatus, approvalCovers, requestField,
+  usedMinor, remainingMinor, hireAmount, readySubmission, hasDelivered, MandateRuleError,
   MANDATE_LIMIT_MINOR, MIN_EXPIRY_MS, MAX_EXPIRY_MS, APPROVAL_TTL_MS, MAX_AI_REVISIONS, ACCEPT_BY, HIRE_REASONS, MANDATE_FIELDS, FIELD_IDS,
 };

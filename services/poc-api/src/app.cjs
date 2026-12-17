@@ -73,7 +73,9 @@ const assets = {
   '/landing.js':[resolve(UI,'public-landing.cjs'),'text/javascript; charset=utf-8'],
   '/landing.css':[resolve(UI,'public-landing.css'),'text/css; charset=utf-8'],
   '/assets/relay-assistants.png':['assets/relay-assistants.png','image/png'],
-  '/assets/relay-assistants-wave.png':['assets/relay-assistants-wave.png','image/png']
+  '/assets/relay-assistants-wave.png':['assets/relay-assistants-wave.png','image/png'],
+  // Q6: the fictional sample spreadsheet for the market-brief demo on Connect to Claude.
+  '/samples/medspa-locations-sample.csv':['samples/medspa-locations-sample.csv','text/csv; charset=utf-8']
 };
 
 // Fixed local font assets only; no user-controlled filesystem lookup.
@@ -169,7 +171,9 @@ function createApp({db,origin,store:providedStore,mode='local-only',now=Date.now
         await store.health?.();
         return send(200,{status:'ok',service:{'local-only':'relay-local','managed-staging':'relay-staging','managed-pilot':'relay-pilot'}[mode],storage:store.storage||(managed?'postgres':'sqlite'),mode});
       }
-      if(method==='GET'&&path==='/api/config')return send(200,{authMode:managed?'managed':'local',inviteOnly:managed,features:store.features||{}});
+      // Q20: hasSession says whether a session cookie was sent, so a signed-out page
+      // doesn't ask /api/me only to be told 401. The cookie is still checked on every call.
+      if(method==='GET'&&path==='/api/config')return send(200,{authMode:managed?'managed':'local',inviteOnly:managed,features:store.features||{},hasSession:!!cookieToken(req,cookieName)});
       if (!managed && method === 'GET' && ['/drive/callback','/drive/picker'].includes(path)) res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.google.com https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com; frame-src https://docs.google.com; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
       // Real links into the app: the page loads, then the browser reads the path.
       const appRoute=/^\/(?:agents|tasks)\/[0-9a-f-]{36}$/.test(path)||/^\/docs\/(?:evidence|relay-tests|evaluations|packages|revisions)$/.test(path)||/^\/org\/[0-9a-f-]{36}(?:\/(?:work|members|spending|connections|settings)|\/projects\/[0-9a-f-]{36})?$/.test(path)||/^\/build(?:\/(?:new|agents|opportunities|projects|tests|earnings|settings))?$/.test(path)||/^\/build\/agents\/[0-9a-f-]{36}(?:\/(?:overview|profile|connection|tests|offers|results))?$/.test(path)||/^\/builders\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(path)||/^\/settings\/integrations(?:\/[0-9a-f-]{36})?$/.test(path)||['/post','/evidence','/enterprise','/requests','/builders'].includes(path)
@@ -184,8 +188,8 @@ function createApp({db,origin,store:providedStore,mode='local-only',now=Date.now
       // unless the path is its own and store.features.agentBuyers is on.
       const buyerJsonBody = request => jsonBody(request, BUYER_BODY_LIMIT); // AHA-V1:body-limit
       if (await require('./oauth-routes.cjs').oauthRoutes({ req, res, url, store, send, expected, trustProxy })) return;   // WS4
-      if (await require('./buyer-api.cjs').buyerApi({ req, res, url, store, send, jsonBody: buyerJsonBody, expected })) return; // WS4
-      if (await require('./mcp-route.cjs').mcpRoute({ req, res, url, store, send, jsonBody: buyerJsonBody, expected })) return; // WS5
+      if (await require('./buyer-api.cjs').buyerApi({ req, res, url, store, send, jsonBody: buyerJsonBody, expected, trustProxy })) return; // WS4
+      if (await require('./mcp-route.cjs').mcpRoute({ req, res, url, store, send, jsonBody: buyerJsonBody, expected, trustProxy })) return; // WS5
       if (await supplierApi({ req, url, store, jsonBody, send, origin: expected.origin })) return;
       if(!path.startsWith('/api/')) fail(404,'NOT_FOUND','Not found.');
       const mutation=!['GET','HEAD','OPTIONS'].includes(method);

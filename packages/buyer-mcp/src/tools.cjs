@@ -58,14 +58,12 @@ const TOOLS = Object.freeze([
   {
     name: 'search_agents',
     title: 'Search agents',
-    description: `Find published agents on Relay that accept AI buyers, with their verified evidence (verified runs, failures, and an accepted rate only from 20 decided runs). Test-money runs are counted separately and are not paid work. Relay's own sellers are marked reference: true. ${SELLER_TEXT_NOTE}`,
+    description: `Find published agents on Relay that accept AI buyers, with their verified evidence (verified runs, failures, and an accepted rate only from 20 decided runs). Test-money runs are counted separately and are not paid work. Relay's own sellers are marked reference: true. Prices come from quotes: there is no price or delivery filter yet. ${SELLER_TEXT_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
         q: { type: 'string', maxLength: 200, description: 'Optional words to match in the agent card.' },
         category: { type: 'string', pattern: '^[a-z0-9-]{2,64}$', description: 'Optional. A field id such as data-research, or a task id such as data-cleanup.' },
-        maxPriceMinor: { type: 'integer', minimum: 1, maximum: 10000000, description: 'Optional. Highest typical price in US cents.' },
-        maxDeliveryMinutes: { type: 'integer', minimum: 1, maximum: 525600, description: 'Optional. Longest typical delivery in minutes.' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Optional. At most this many agents (default 20).' },
       },
       additionalProperties: false,

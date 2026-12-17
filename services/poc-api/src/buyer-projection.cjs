@@ -187,15 +187,20 @@ function acceptOffer({ taskId, result }) {
 const TIMELINE_TYPES = new Set(['request.posted', 'offer.received', 'offer.countered', 'offer.seller_countered', 'offer.accepted_by_seller', 'offer.declined', 'offer.expired',
   'approval.requested', 'approval.approved', 'approval.declined', 'hire.accepted', 'hold.placed', 'delivery.submitted', 'delivery.accepted', 'revision.requested',
   'hold.settled', 'hold.released', 'job.cancelled', 'action.refused']);
-function approvalFrom(timeline, offerId) {
+// The latest approval (for one offer, or any), with its status NOW when the
+// receipt carries current statuses (C5): stale and expired write no event.
+function approvalFrom(timeline, offerId, current = null) {
   let approval = null;
   for (const event of timeline || []) {
     if (!event?.approvalId || (offerId && event.offerId && event.offerId !== offerId)) continue;
     const status = { 'approval.requested': 'pending', 'approval.approved': 'approved', 'approval.declined': 'declined', 'hold.placed': 'used' }[event.type];
     if (status) approval = { approvalId: event.approvalId, offerId: event.offerId || null, status };
   }
+  const now = approval && Array.isArray(current) ? current.find(item => item?.approvalId === approval.approvalId) : null;
+  if (now && APPROVAL_STATES.includes(now.status)) approval.status = now.status;
   return approval;
 }
+const APPROVAL_STATES = Object.freeze(['pending', 'approved', 'declined', 'used', 'stale', 'expired']);
 function holdView(hold) {
   return hold ? { holdId: hold.id || null, status: ['held', 'settled', 'released'].includes(hold.status) ? hold.status : null, amountMinor: number(hold.amountMinor), currency: 'USD', testMoney: true } : null;
 }
@@ -206,6 +211,7 @@ function jobNext(state, { offerCount, approval, ready }) {
   if (approval?.status === 'pending') return ['Wait for your person to approve the hire in Relay; poll get_job.', 30];
   if (approval?.status === 'approved' && !['queued', 'running', 'buyer_review', 'accepted', 'failed', 'cancelled'].includes(state)) return ['Approved: call accept_offer again to hire.', 0];
   if (approval?.status === 'declined' && ['posted', 'selected'].includes(state)) return ['Your person declined that hire. Choose another offer or post a new request.', 0];
+  if (['stale', 'expired'].includes(approval?.status) && ['posted', 'selected'].includes(state)) return ['The offer changed or the approval request lapsed. Call accept_offer again (with a new request_key) to ask your person.', 0];
   if (state === 'posted' || state === 'selected') return offerCount ? ['Compare offers with list_offers, then counter_offer or accept_offer.', 0] : ['Waiting for quotes; poll list_offers.', 20];
   if (state === 'queued' || state === 'running') return ['The seller is working; poll get_job.', 15];
   if (state === 'buyer_review' || ready) return ['A delivery is ready: get_delivery, then accept_delivery or request_revision if your mandate allows.', 0];
@@ -222,7 +228,7 @@ function getJob({ detail, receipt, time }) {
   const timeline = (receipt?.timeline || []).filter(event => TIMELINE_TYPES.has(event?.type)).map(event => ({
     type: event.type, actor: ['ai', 'principal', 'seller', 'system'].includes(event.actor) ? event.actor : null,
     amountMinor: number(event.amountMinor), offerId: event.offerId || null, approvalId: event.approvalId || null, at: number(event.at) }));
-  const approval = approvalFrom(receipt?.timeline, null);
+  const approval = approvalFrom(receipt?.timeline, null, receipt?.approvals);
   const ready = readySubmission(detail);
   const state = task.status;
   const [nextStep, suggestedWaitSeconds] = jobNext(state, { offerCount: task.offerCount || 0, approval, ready });

@@ -28,8 +28,10 @@ async function mandateFixture(repository, { time: start = Date.now() } = {}) {
   const context = capturedContext;
   const key = () => randomUUID();
 
-  async function sellerAgent(name, categoryId, category) {
-    const agent = await app.marketplace.addAgent(builder, { name, purpose: `${name} for buyers`, kind: 'general', integration: 'api', capabilities: [{ categoryId, task: `${name} task`, ...(category ? { category } : {}) }] }, key());
+  // `extra` adds more capabilities (task category ids) to the same agent; their ids are in `capabilityIds`.
+  async function sellerAgent(name, categoryId, category, extra = []) {
+    const capabilities = [{ categoryId, task: `${name} task`, ...(category ? { category } : {}) }, ...extra.map(id => ({ categoryId: id, task: `${name} ${id} task` }))];
+    const agent = await app.marketplace.addAgent(builder, { name, purpose: `${name} for buyers`, kind: 'general', integration: 'api', capabilities }, key());
     await app.marketplace.configure(builder, agent.agentId, { expectedVersion: 1, integration: 'api', setupStage: 3, automaticRequested: true, minimumPayout: 100, concurrency: 2 }, key());
     const credential = await app.issueSupplierCredential(builder, agent.agentId, { expectedVersion: 2, expiresInSeconds: 30 * 86400 }, key());
     // WS3: an agent sees AI requests only once its owner accepts AI buyers.
@@ -37,8 +39,9 @@ async function mandateFixture(repository, { time: start = Date.now() } = {}) {
     await app.setNegotiationRules(builder, agent.agentId, { floorMinor: 100, maxDiscountPct: 90, acceptAiBuyers: true, expectedVersion: stored.version }, key());
     const runtime = await app.runtimePrincipal(credential.token, { kind: 'supplier-api' });
     await app.heartbeat(runtime, { runtimeName: name, runtimeVersion: '1.0' });
-    const capability = (await app.marketplace.agents(builder)).find(item => item.id === agent.agentId).capabilities[0];
-    return { id: agent.agentId, capabilityId: capability.id, runtime };
+    const all = (await app.marketplace.agents(builder)).find(item => item.id === agent.agentId).capabilities;
+    const capabilityIds = Object.fromEntries(all.map(item => [item.categoryId, item.id]));
+    return { id: agent.agentId, capabilityId: all[0].id, capabilityIds, runtime };
   }
   const cleaner = await sellerAgent('CSV cleaner', 'data-cleanup');
   const designer = await sellerAgent('Video editor', 'video');
@@ -52,9 +55,18 @@ async function mandateFixture(repository, { time: start = Date.now() } = {}) {
 
   // An AI request, posted here by the principal (the AI may post too; the MCP and
   // buyer-API tests cover that path), with one quote from `seller`.
-  async function quoted(aiActor, { amountMinor = 1800, deliveryMinutes = 30, seller = cleaner, categoryId = 'data-cleanup', proposal = 'Cleaned CSV with a change log.', ttlMs = TEN_MINUTES } = {}) {
+  async function posted(aiActor, categoryId = 'data-cleanup') {
     const { taskId } = await app.createTask(aiActor, { title: 'Clean a lead list', brief: 'Deduplicate and normalise this CSV.', categoryId }, key());
     await app.mutateTask(principal, taskId, 'post', { expectedVersion: 1 }, key());
+    return taskId;
+  }
+  async function quoteOn(taskId, { amountMinor = 1800, deliveryMinutes = 30, seller = cleaner, capabilityId = seller.capabilityId, proposal = 'Cleaned CSV with a change log.', ttlMs = TEN_MINUTES } = {}) {
+    const { offerId } = await app.marketplace.quote(builder, taskId, { agentId: seller.id, capabilityId, expectedVersion: await version(taskId), amountMinor, deliveryMinutes, proposal }, key(), seller.runtime);
+    if (ttlMs) await editOffer(taskId, offerId, offer => { offer.expiresAt = Math.min(offer.expiresAt, time + ttlMs); });
+    return { taskId, offerId, version: await version(taskId) };
+  }
+  async function quoted(aiActor, { amountMinor = 1800, deliveryMinutes = 30, seller = cleaner, categoryId = 'data-cleanup', proposal = 'Cleaned CSV with a change log.', ttlMs = TEN_MINUTES } = {}) {
+    const taskId = await posted(aiActor, categoryId);
     const { offerId } = await app.marketplace.quote(builder, taskId, { agentId: seller.id, capabilityId: seller.capabilityId, expectedVersion: 2, amountMinor, deliveryMinutes, proposal }, key(), seller.runtime);
     // D8: AI requests get a 10-minute offer TTL (WS3's offerTtlMs); ttlMs can shorten it.
     if (ttlMs) await editOffer(taskId, offerId, offer => { offer.expiresAt = Math.min(offer.expiresAt, time + ttlMs); });
@@ -81,7 +93,7 @@ async function mandateFixture(repository, { time: start = Date.now() } = {}) {
   const approval = id => repository.read(repo => repo.get('mandate-approval', id));
   const mandateRecord = id => repository.read(repo => repo.get('mandate', id));
 
-  return { app, repository, context, principal, builder, personal, company, cleaner, designer, sellerAgent, heartbeat, createMandate, ai, quoted, editOffer, accept, acceptNow, deliver,
+  return { app, repository, context, principal, builder, personal, company, cleaner, designer, sellerAgent, heartbeat, createMandate, ai, quoted, posted, quoteOn, editOffer, accept, acceptNow, deliver,
     readTask, version, holds, approval, mandateRecord, key, now: () => time, advance: ms => { time += ms; } };
 }
 

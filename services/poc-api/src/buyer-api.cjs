@@ -17,7 +17,7 @@ const { HttpError, fail } = require('../../../packages/contracts/src/input.cjs')
 const { taskById, fieldById, FIELDS } = require('../../../packages/domain/src/categories.cjs');
 const { hireFingerprint } = require('../../../packages/domain/src/mandate.cjs');
 const { project, approvalFrom } = require('./buyer-projection.cjs');
-const { createBuyerRateLimit } = require('./buyer-rate-limit.cjs');
+const { createBuyerRateLimit, createInFlight, addressLimiterFor } = require('./buyer-rate-limit.cjs');
 
 // One name per operation, shared 1:1 with the MCP tools (§5).
 const BUYER_OPERATIONS = Object.freeze(['search_agents', 'get_agent', 'get_mandate', 'request_quotes', 'list_offers', 'counter_offer', 'accept_offer', 'upload_input', 'get_job', 'get_delivery', 'accept_delivery', 'request_revision', 'cancel_job']);
@@ -38,10 +38,10 @@ const NEXT_STEPS = Object.freeze({
   APPROVAL_DECLINED: 'Your person declined this hire. Choose another offer or post a new request.',
   INSUFFICIENT_BALANCE: 'The test balance is too low for this hire. Ask your person to add funds, or choose a cheaper offer.',
   MANDATE_PAUSED: 'Ask your person to resume the mandate in Relay, then try again.',
-  MANDATE_REVOKED: 'Your person revoked this mandate. Ask them to connect you to a new one.',
-  MANDATE_EXPIRED: 'This mandate has expired. Ask your person to extend it or create a new one.',
+  MANDATE_REVOKED: 'Ask your person to connect you to a new mandate in Relay.',
+  MANDATE_EXPIRED: 'Ask your person to extend the mandate or create a new one in Relay.',
   PRINCIPAL_MUST_ACCEPT: 'Your person decides this in Relay. Tell them the delivery is ready.',
-  PRINCIPAL_MUST_DECIDE: 'Your person decides this in Relay.',
+  PRINCIPAL_MUST_DECIDE: 'Tell your person; they decide this in Relay.',
   ROUNDS_EXHAUSTED: 'No counters left on this offer. Accept the current price or choose another offer.',
   NOT_YOUR_TURN: 'The seller is answering your last counter; poll list_offers.',
   NEGOTIATION_DECLINED: 'The seller won’t negotiate further. Accept the current price with accept_offer, or choose another offer.',
@@ -49,6 +49,8 @@ const NEXT_STEPS = Object.freeze({
   NEGOTIATION_OPEN: 'The seller is answering your last counter; poll list_offers before accepting.',
   RATE_LIMITED: 'Wait retryAfterSeconds, then try again.',
   INVALID_CATEGORY: 'Use a task category id, for example data-cleanup or market-research.',
+  FILTER_UNAVAILABLE: 'Leave out maxPriceMinor and maxDeliveryMinutes. Post request_quotes and compare the quoted prices and delivery times instead.',
+  CATEGORY_OUTSIDE_MANDATE: 'Call get_mandate for the categories you may post in, or ask your person to add this one in Relay.',
   INVALID_REQUEST_KEY: 'Use 8–64 letters, digits, "_" or "-" for request_key, or leave it out.',
   OFFER_UNAVAILABLE: 'This offer is no longer live. Call list_offers for current offers.',
   OFFER_EXPIRED: 'This offer expired. Call list_offers for current offers, or post a new request.',
@@ -138,14 +140,16 @@ function versionFor(requestKey, expectedVersion, current) {
 
 const registry = new WeakMap();
 function limiterFor(store, options) {
-  if (!registry.has(store)) registry.set(store, createBuyerRateLimit(options));
+  if (!registry.has(store)) registry.set(store, { limiter: createBuyerRateLimit(options), inFlight: createInFlight() });
   return registry.get(store);
 }
 
 // operationName → async (principal, params, key) → { ...result, summary }.
 // HTTP routes and MCP tools both call this map.
 function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
-  const limiter = rateLimit || limiterFor(store, { now });
+  const shared = limiterFor(store, { now });
+  const limiter = rateLimit || shared.limiter;
+  const inFlight = shared.inFlight;
   const actorOf = principal => {
     if (!principal?.actor?.agent || typeof principal.connectionId !== 'string') throw buyerError(401, 'TOKEN_INVALID', 'Connect your AI to Relay again.');
     return principal.actor;
@@ -156,11 +160,9 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
       const [code, message] = MANDATE_ERRORS[principal.mandateState] || MANDATE_ERRORS.revoked;
       throw buyerError(403, code, message);
     }
-    const kind = RATE_CLASS[operation];
-    if (kind) {
-      const verdict = limiter.take(principal.connectionId, kind);
-      if (!verdict.allowed) throw buyerError(429, 'RATE_LIMITED', 'Too many requests from this AI connection.', { retryAfterSeconds: verdict.retryAfterSeconds });
-    }
+    // AHA-SEC-3: every operation has a class; reads default to `read`.
+    const verdict = limiter.take(principal.connectionId, RATE_CLASS[operation] || 'read');
+    if (!verdict.allowed) throw buyerError(429, 'RATE_LIMITED', 'Too many requests from this AI connection.', { retryAfterSeconds: verdict.retryAfterSeconds });
   }
   async function jobState(actor, taskId) {
     const [detail, offers, receipt] = [await store.detail(actor, taskId), await store.marketplace.offers(actor, taskId), await store.receipt(actor, taskId)];
@@ -178,8 +180,12 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
         if (typeof input.category === 'string' && fieldById(input.category)) field = input.category;
         else task = taskCategory(input.category);
       }
-      const maxPrice = input.maxPriceMinor === undefined ? null : integer(input.maxPriceMinor, 'maxPriceMinor', 1, 10000000);
-      const maxDelivery = input.maxDeliveryMinutes === undefined ? null : integer(input.maxDeliveryMinutes, 'maxDeliveryMinutes', 1, 525600);
+      // C4: Relay has no verified typical price or delivery time to filter on yet
+      // (Commission it prices come from quotes, and test-money runs are not
+      // evidence), so these filters are refused rather than silently ignored.
+      if (input.maxPriceMinor !== undefined || input.maxDeliveryMinutes !== undefined) {
+        throw buyerError(400, 'FILTER_UNAVAILABLE', 'maxPriceMinor and maxDeliveryMinutes aren’t available yet: Relay has no verified typical prices or delivery times to filter on.');
+      }
       const limit = input.limit === undefined ? 20 : integer(input.limit, 'limit', 1, 50);
       const { agents } = await store.marketplace.browse(actor, { sort: 'runs' });
       const rows = agents.filter(row => {
@@ -187,14 +193,10 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
         if (row.own || row.acceptAiBuyers !== true) return false;
         if (field && !(row.fieldIds || []).includes(field)) return false;
         if (task && !(row.categoryIds || []).includes(task)) return false;
-        const price = row.evidence?.typicalPriceMinor ?? row.typicalPriceMinor ?? null;
-        if (maxPrice !== null && price !== null && price > maxPrice) return false;
-        const delivery = row.typicalDeliveryMinutes ?? null;
-        if (maxDelivery !== null && delivery !== null && delivery > maxDelivery) return false;
         if (query && ![row.name, row.purpose, row.builder, row.categoryLabel, ...(row.categories || [])].some(value => String(value || '').toLowerCase().includes(query))) return false;
         return true;
       }).slice(0, limit);
-      return project('search_agents', { rows, filters: { q: query || null, category: field || task, maxPriceMinor: maxPrice, maxDeliveryMinutes: maxDelivery, limit } });
+      return project('search_agents', { rows, filters: { q: query || null, category: field || task, limit } });
     },
     async get_agent(principal, input = {}) {
       params(input, ['agentId']);
@@ -260,7 +262,7 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
       const { detail, offers, receipt } = await jobState(actor, taskId);
       const offer = offers.find(item => item.id === offerId);
       const fingerprint = offer ? hireFingerprint({ id: taskId, scopeVersion: detail.task.scopeVersion }, offer) : 'none';
-      const approval = approvalFrom(receipt?.timeline, offerId);
+      const approval = approvalFrom(receipt?.timeline, offerId, receipt?.approvals);
       const stateHash = createHash('sha256').update(`${fingerprint}:${approval?.approvalId || 'none'}:${approval?.status || 'none'}`).digest('hex').slice(0, 16);
       const expectedVersion = versionFor(requestKey, optionalVersion(input.expectedVersion), detail.task.version);
       const result = await store.acceptOffer(actor, taskId, { offerId, expectedVersion }, requestKey ? composeKey(principal, 'accept_offer', requestKey, stateHash) : composeKey(principal, 'accept_offer', null));
@@ -339,12 +341,18 @@ function buyerOperations(store, { now = Date.now, rateLimit } = {}) {
   }
 
   return Object.fromEntries(BUYER_OPERATIONS.map(name => [name, async (principal, input, key) => {
+    let release = null;
     try {
       guard(name, principal);
+      // AHA-SEC-3: a few calls in flight per connection at once.
+      release = inFlight.enter(principal.connectionId);
+      if (!release) throw buyerError(429, 'RATE_LIMITED', 'Too many calls in flight from this AI connection. Wait for one to finish.', { retryAfterSeconds: 1 });
       const result = await operations[name](principal, input ?? {}, key ?? undefined);
       return result;
     } catch (error) {
       throw decorate(error);
+    } finally {
+      release?.();
     }
   }]));
 }
@@ -415,7 +423,15 @@ async function authenticate(req, store) {
 }
 
 // jsonBody arrives bound to the 400 000-byte buyer limit (app.cjs, AHA-V1:body-limit).
-async function buyerApi({ req, res, url, store, send, jsonBody, expected }) {
+// AHA-SEC-3: failed bearer authentications are limited per client address.
+// A request from an address over its budget is refused before the token is read.
+function authBudget(store, address) {
+  const verdict = addressLimiterFor(store).peek(address, 'auth_failure');
+  if (!verdict.allowed) throw buyerError(429, 'RATE_LIMITED', 'Too many failed sign-ins from this address.', { retryAfterSeconds: verdict.retryAfterSeconds });
+}
+function authFailed(store, address) { addressLimiterFor(store).take(address, 'auth_failure'); }
+
+async function buyerApi({ req, res, url, store, send, jsonBody, expected, trustProxy = false }) {
   const path = url.pathname;
   if (path !== '/v1/buyer' && !path.startsWith('/v1/buyer/')) return false;
   if (!store.features?.agentBuyers) return false;
@@ -423,7 +439,11 @@ async function buyerApi({ req, res, url, store, send, jsonBody, expected }) {
   try {
     // Never a browser: no cookies are read and any Origin is refused.
     if (req.headers.origin !== undefined) throw buyerError(403, 'ORIGIN_FORBIDDEN', 'The buyer API isn’t available to browsers.');
-    const principal = await authenticate(req, store);
+    const address = require('./oauth-routes.cjs').clientAddress(req, trustProxy);
+    authBudget(store, address);
+    let principal;
+    try { principal = await authenticate(req, store); }
+    catch (failure) { if (failure instanceof HttpError && failure.status === 401) authFailed(store, address); throw failure; }
     const fileRoute = /^\/v1\/buyer\/jobs\/([^/]+)\/files\/([^/]+)$/.exec(path);
     if (fileRoute && req.method === 'GET') {
       const file = await deliveryFile(store, principal, decodeSegment(fileRoute[1]), decodeSegment(fileRoute[2]));
@@ -456,4 +476,4 @@ async function buyerApi({ req, res, url, store, send, jsonBody, expected }) {
   }
 }
 
-module.exports = { buyerApi, buyerOperations, deliveryFile, BUYER_OPERATIONS, NEXT_STEPS, composeKey };
+module.exports = { buyerApi, buyerOperations, deliveryFile, authBudget, authFailed, BUYER_OPERATIONS, NEXT_STEPS, composeKey };

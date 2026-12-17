@@ -123,5 +123,5 @@ Per connection, in memory, per process: searches 30/min, `request_quotes` 10/min
 | `ai-connection.lastUsedAt` | Not updated | `buyerPrincipal` is read-only, per §3.5 |
 | Registration limit | In memory, inside `registerOAuthClient` (per process) | Like the per-connection limits (§12) |
 | Local guard re-validation | The application exposes `verifyAgentActor(actor)` on its object (not composed into the store) for the local guard | The guard sees only `tokenId` |
-| `maxPriceMinor` / `maxDeliveryMinutes` | Applied only where a typical price or delivery is known; agents without one are kept | Commission-it prices come from quotes; browse rows have no list price today |
+| `maxPriceMinor` / `maxDeliveryMinutes` | Refused with 400 `FILTER_UNAVAILABLE` (fix round 1, C4) | Commission-it prices come from quotes, and Relay has no verified typical price or delivery time yet (test-money runs are not evidence). Rather than accept a filter that does nothing, the API refuses it; compare quoted prices instead. |
 | `get_agent` | The principal's own agent is 404 | An AI never buys from its own principal |

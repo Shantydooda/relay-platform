@@ -1,0 +1,26 @@
+clinic_name,city,state,opened_year,locations,annual_revenue_usd,services,source_note
+Glow Aesthetics,Austin,TX,2019,3,"2,400,000",botox; fillers; laser,fictional sample row
+glow aesthetics ,austin,tx,2019,3,2400000,Botox;Fillers;Laser,fictional sample row
+Desert Bloom Med Spa,Phoenix,AZ,2017,5,"4,100,000",botox; hydrafacial,fictional sample row
+Harbor Skin Studio,Tampa,FL,2021,1,780000,laser; peels,fictional sample row
+  Harbor Skin Studio,Tampa,Florida,2021,1,"$780,000",Laser; Peels,fictional sample row
+Peak Wellness Aesthetics,Denver,CO,2016,4,3600000,botox; body contouring,fictional sample row
+North Shore Medspa,Chicago,IL,2020,2,1500000,fillers; microneedling,fictional sample row
+,,,,,,,
+Sunset Revive,San Diego,CA,2018,6,5200000,botox; laser; iv therapy,fictional sample row
+sunset revive,San Diego,ca,2018,6,5.2M,botox; laser; IV therapy,fictional sample row
+Magnolia Aesthetic Clinic,Atlanta,GA,2022,1,650000,hydrafacial; peels,fictional sample row
+Bluebonnet Beauty Lab,Dallas,TX,2015,7,6900000,botox; fillers; laser; body contouring,fictional sample row
+Cascade Skin Bar,Seattle,WA,2023,1,420000,microneedling,fictional sample row
+Liberty Lux Medspa,Philadelphia,PA,2019,2,1900000,botox; fillers,fictional sample row
+Liberty Lux Med Spa,Philadelphia,PA,2019,2,1900000,botox; fillers,fictional sample row
+Evergreen Renewal,Portland,OR,2020,,1100000,laser; peels,fictional sample row
+Coastal Contour,Miami,FL,2017,4,"3,800,000",body contouring; botox,fictional sample row
+Prairie Glow,Kansas City,MO,2021,1,590000,botox,fictional sample row
+Midtown Revive,New York,NY,2018,3,4500000,botox; fillers; laser,fictional sample row
+Midtown Revive,New York,NY,2018,3,4500000,botox; fillers; laser,fictional sample row
+Silver Lake Aesthetics,Los Angeles,CA,2016,5,"5,700,000",botox; fillers; iv therapy,fictional sample row
+Bayou Bright Skin,New Orleans,LA,2022,1,480000,peels; hydrafacial,fictional sample row
+Granite State Glow,Manchester,NH,2023,1,n/a,botox,fictional sample row
+Lakeside Laser Studio,Minneapolis,MN,2019,2,1300000,laser,fictional sample row
+Red Rock Radiance,Las Vegas,NV,2020,3,2900000,botox; fillers; body contouring,fictional sample row

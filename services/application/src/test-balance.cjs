@@ -35,7 +35,7 @@ const virtualBalance = () => ({ currency: CURRENCY, grantedMinor: TEST_BALANCE_G
 function holdView(hold) {
   if (!hold) return null;
   const { id, status, amountMinor, payoutMinor, feeMinor, currency, taskId, offerId, mandateId, createdAt, settledAt, releasedAt, reason } = hold;
-  return { id, status, amountMinor, payoutMinor, feeMinor, currency, testMoney: true, taskId, offerId, mandateId, createdAt, settledAt, releasedAt, reason };
+  return { id, status, amountMinor, payoutMinor, feeMinor, currency, testMoney: true, taskId, offerId, mandateId, hiredBy: hold.hiredBy || (mandateId ? 'ai' : 'principal'), createdAt, settledAt, releasedAt, reason };
 }
 
 // The hold amount is the buyer's all-in total; the builder gets their quote and the
@@ -168,13 +168,19 @@ function createTestBalance(context) {
     const assignment = task.assignment;
     if (assignment?.mode !== 'test-balance') throw new Error('placeHold needs a test-balance assignment.');
     if (assignment.holdId) fail(409, 'TASK_ASSIGNED', 'This task is already authorized.');
-    await context.mandates.lockAndConsume(repo, actor, task, offer, { approvalId });
+    const consumed = await context.mandates.lockAndConsume(repo, actor, task, offer, { approvalId });
+    // The approval the mandate check actually consumed (C7), if any.
+    if (consumed) approvalId = consumed.approvalId;
     const at = now(), principalId = task.agentBuyer?.principalId || actor.user.id;
     const balance = await openBalance(repo, principalId, at);
     const { amountMinor, payoutMinor, feeMinor } = holdSplit(offer);
     if (availableMinor(balance) < amountMinor) fail(409, 'INSUFFICIENT_BALANCE', 'Your test balance doesn’t cover this offer. Nothing was held.');
-    const mandateId = task.agentBuyer?.mandateId || null, connectionId = task.agentBuyer?.connectionId || null;
-    const hold = { id: randomUUID(), ownerId: principalId, tenantId: mandateId || `principal:${principalId}`, status: 'held',
+    // C8: only the AI's own hires count against its mandate. A person hiring in
+    // person on a request their AI posted is outside the mandate (§3.2), so the
+    // hold is filed under the person and shown as "hired by you".
+    const byAi = !!actor.agent && !!task.agentBuyer;
+    const mandateId = byAi ? task.agentBuyer.mandateId : null, connectionId = task.agentBuyer?.connectionId || null;
+    const hold = { id: randomUUID(), ownerId: principalId, tenantId: mandateId || `principal:${principalId}`, status: 'held', hiredBy: byAi ? 'ai' : 'principal',
       principalId, mandateId, connectionId, taskId: task.id, assignmentId: assignment.id, offerId: offer.id, agentId: offer.agentId, operatorId: offer.operatorId,
       amountMinor, payoutMinor, feeMinor, currency: offer.currency || CURRENCY, testMoney: true,
       approvalId, createdAt: at, settledAt: null, releasedAt: null, reason: null, version: 1 };

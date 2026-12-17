@@ -298,7 +298,7 @@ function createAgentConnections(context) {
     }
     if (typeof mandateId !== 'string' || !UUID_PATTERN.test(mandateId)) fail(400, 'INVALID_INPUT', 'Choose a mandate.');
     const input = { ...body, mandateId, newMandate: undefined };
-    return command(actor.user.id, key, ['agent-connection', input], async () => undefined, async repo => {
+    const done = await command(actor.user.id, key, ['agent-connection', input], async () => undefined, async repo => {
       const { request, client } = await checkAuthorization(repo, body);
       const mandate = await repo.get('mandate', mandateId, true);
       if (!mandate || mandate.ownerId !== actor.user.id) fail(404, 'NOT_FOUND', 'Mandate not found.');
@@ -317,14 +317,40 @@ function createAgentConnections(context) {
       await repo.save('ai-connection', connection);
       const current = await repo.get('mandate', mandateId, true);
       await repo.save('mandate', { ...current, connectionId, updatedAt: time, version: current.version + 1 });
-      const code = secret();
-      await repo.save('oauth-code', { id: sha256(code), ownerId: actor.user.id, tenantId: client.id, status: 'issued', clientId: client.id, redirectUri: request.redirectUri,
-        codeChallenge: request.codeChallenge, method: 'S256', principalId: actor.user.id, mandateId, connectionId, resource: request.resource || null,
-        scope: SCOPES.join(' '), expiresAt: time + CODE_TTL_MS, usedAt: null, version: 1 });
       await context.buyingEvents.record(repo, { principalId: actor.user.id, taskId: null, mandateId, connectionId, actor: 'principal', type: 'connection.created',
         amountMinor: null, offerId: null, holdId: null, approvalId: null, data: { clientId: client.id }, at: time });
-      return { redirectTo: redirectWith(request.redirectUri, { code, state: request.state }), connectionId, mandateId };
+      // AHA-SEC-2: the receipt keeps ids only. The authorization code is minted
+      // below, outside the stored command result, and kept only as a hash.
+      return { connectionId, mandateId };
     }, `mandate:${mandateId}`);
+    return issueConsentCode(actor, body, done);
+  }
+  // Mints the one-time code for a consent that has completed. A retried consent
+  // (same request key) gets a fresh code while the earlier one is still unused,
+  // and the earlier one stops working. Once a code was redeemed, the consent is
+  // complete and a replay is refused, so it can never trigger the code-replay
+  // revocation of the connection it just created.
+  async function issueConsentCode(actor, body, { connectionId, mandateId }) {
+    return repository.transaction(`ai-connection:${connectionId}`, async repo => {
+      const { request, client } = await checkAuthorization(repo, body);
+      // Lock order as in the token exchange: code, then connection. The latest
+      // code is tracked in its own record, so the connection's version (which the
+      // person's Disconnect button sends) never changes here.
+      const marker = await repo.get('oauth-consent', connectionId, true);
+      const earlier = marker?.codeId ? await repo.get('oauth-code', marker.codeId, true) : null;
+      const connection = await repo.get('ai-connection', connectionId, true);
+      if (!connection || connection.ownerId !== actor.user.id || connection.status !== 'active') fail(409, 'CONSENT_COMPLETED', 'This connection is no longer active. Start connecting again from your AI.');
+      if (earlier) {
+        if (earlier?.status === 'used') fail(409, 'CONSENT_COMPLETED', 'This connection is already set up. Return to your AI.');
+        if (earlier?.status === 'issued') await repo.save('oauth-code', { ...earlier, status: 'superseded', version: earlier.version + 1 });
+      }
+      const code = secret(), codeId = sha256(code), time = now();
+      await repo.save('oauth-code', { id: codeId, ownerId: actor.user.id, tenantId: client.id, status: 'issued', clientId: client.id, redirectUri: request.redirectUri,
+        codeChallenge: request.codeChallenge, method: 'S256', principalId: actor.user.id, mandateId, connectionId, resource: request.resource || null,
+        scope: SCOPES.join(' '), expiresAt: time + CODE_TTL_MS, usedAt: null, version: 1 });
+      await repo.save('oauth-consent', { id: connectionId, ownerId: actor.user.id, tenantId: connectionId, status: 'issued', codeId, version: (marker?.version || 0) + 1 });
+      return { redirectTo: redirectWith(request.redirectUri, { code, state: request.state }), connectionId, mandateId };
+    });
   }
   async function denyAgentConnection(actor, body, key) {
     principalOnly(actor);
@@ -358,6 +384,8 @@ function createAgentConnections(context) {
     const outcome = await repository.transaction(`oauth-code:${id}`, async repo => {
       const record = await repo.get('oauth-code', id, true);
       if (!record) return { error: 'The authorization code is not valid.' };
+      // A code replaced by a retried consent simply stops working.
+      if (record.status === 'superseded') return { error: 'The authorization code was replaced by a newer one.' };
       if (record.status === 'used') {
         // RFC 6749 §4.1.2: a replayed code revokes what it issued.
         const connection = await repo.get('ai-connection', record.connectionId, true);

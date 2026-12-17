@@ -101,6 +101,12 @@ async function oauthRoutes({ req, res, url, store, send, expected, trustProxy })
       send(201, await store.registerOAuthClient(await registrationBody(req), clientAddress(req, trustProxy)));
       return true;
     }
+    // AHA-SEC-3: token requests are limited per client address.
+    const verdict = require('./buyer-rate-limit.cjs').addressLimiterFor(store).take(clientAddress(req, trustProxy), 'token');
+    if (!verdict.allowed) {
+      res.setHeader('Retry-After', String(verdict.retryAfterSeconds));
+      fail(429, 'RATE_LIMITED', 'Too many token requests from this address. Wait and try again.');
+    }
     const form = await formBody(req);
     if (form.resource !== undefined && form.resource !== `${origin}/mcp`) fail(400, 'invalid_target', 'Relay issues tokens for its MCP resource only.');
     res.setHeader('Pragma', 'no-cache');

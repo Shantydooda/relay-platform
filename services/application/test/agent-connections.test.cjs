@@ -261,11 +261,25 @@ for (const adapter of ['sqlite', 'postgres']) {
   test(`${adapter}: consent replays under the same key and refuses unknown clients`, async t => {
     const f = await setup(t, adapter);
     const client = await f.register(), mandateId = await f.mandate();
-    const { challenge } = pkce();
+    const { verifier, challenge } = pkce();
     const key = randomUUID();
     const body = { clientId: client.client_id, redirectUri: LOOPBACK, codeChallenge: challenge, codeChallengeMethod: 'S256', state: 's', mandateId };
     const first = await f.app.approveAgentConnection(f.principal, body, key);
-    assert.deepEqual(await f.app.approveAgentConnection(f.principal, body, key), first, 'a retried consent replays');
+    // AHA-SEC-2: a retried consent replays the same connection with a fresh code;
+    // the earlier, unused code stops working, and no raw code is kept in receipts.
+    const retried = await f.app.approveAgentConnection(f.principal, body, key);
+    assert.deepEqual([retried.connectionId, retried.mandateId], [first.connectionId, first.mandateId], 'a retried consent replays the same connection');
+    const firstCode = new URL(first.redirectTo).searchParams.get('code'), retriedCode = new URL(retried.redirectTo).searchParams.get('code');
+    assert.notEqual(retriedCode, firstCode);
+    const stored = JSON.stringify(await f.repository.read(repo => repo.receipt(f.principal.user.id, key)));
+    assert.ok(stored.includes(first.connectionId) && !stored.includes(firstCode) && !stored.includes(retriedCode) && !stored.includes('code='), 'no raw authorization code is stored in a command receipt');
+    const exchange = code => f.app.exchangeOAuthToken({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: LOOPBACK, client_id: client.client_id });
+    await assert.rejects(exchange(firstCode), { code: 'invalid_grant' });
+    assert.equal((await f.read('ai-connection', first.connectionId)).status, 'active', 'a replaced code is refused without revoking the connection');
+    const tokens = await exchange(retriedCode);
+    // Once redeemed, a replayed consent is refused instead of handing out a used code.
+    await assert.rejects(f.app.approveAgentConnection(f.principal, body, key), { status: 409, code: 'CONSENT_COMPLETED' });
+    assert.equal((await f.app.buyerPrincipal(tokens.access_token)).mandateState, 'active', 'the live connection survives the replayed consent');
     await assert.rejects(f.app.approveAgentConnection(f.principal, { ...body, state: 'other' }, key), { status: 409, code: 'IDEMPOTENCY_CONFLICT' });
     await assert.rejects(f.app.oauthAuthorizeInfo(f.principal, { client_id: randomUUID(), redirect_uri: LOOPBACK, code_challenge: challenge }), { status: 400, code: 'invalid_request' });
     await assert.rejects(f.app.oauthAuthorizeInfo(f.principal, { client_id: client.client_id, redirect_uri: LOOPBACK, code_challenge: challenge, scope: 'admin' }), { code: 'invalid_scope' });

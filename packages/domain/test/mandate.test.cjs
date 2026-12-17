@@ -148,6 +148,9 @@ test('evaluateReview: who accepts, one AI revision, no cancel once a delivery is
   assert.equal(rules.evaluateReview({ ...mandate, revisionsWithoutAsking: false }, task, 'request-revision', NOW).code, 'PRINCIPAL_MUST_DECIDE');
   assert.equal(rules.evaluateReview(mandate, task, 'cancel', NOW).code, 'PRINCIPAL_MUST_DECIDE');
   assert.equal(rules.evaluateReview(mandate, { ...task, assignment: { status: 'running' }, submissions: [] }, 'cancel', NOW).allowed, true);
+  // C2: after a revision request the delivery is no longer "ready", but it was delivered: still no AI cancel.
+  const revising = { ...task, agentBuyer: { revisionsUsed: 1 }, assignment: { status: 'queued' }, submissions: [{ status: 'revision_requested' }] };
+  assert.equal(rules.evaluateReview(mandate, revising, 'cancel', NOW).code, 'PRINCIPAL_MUST_DECIDE');
   assert.equal(rules.evaluateReview({ ...mandate, status: 'paused' }, task, 'accept-delivery', NOW).code, 'MANDATE_PAUSED');
   assert.equal(rules.evaluateReview(mandate, task, 'accept-delivery', mandate.expiresAt).code, 'MANDATE_EXPIRED');
 });
@@ -161,4 +164,29 @@ test('approvalStatus: stale on any economic change, expired after 24 hours, deci
   assert.equal(rules.approvalStatus(approval, null, NOW), 'stale', 'the offer is gone');
   assert.equal(rules.approvalStatus(approval, fingerprint, NOW + DAY), 'expired');
   for (const status of ['declined', 'used', 'stale', 'expired']) assert.equal(rules.approvalStatus({ ...approval, status }, 'different', NOW + 2 * DAY), status);
+});
+
+test('approvalCovers (C1): every current reason must have been approved, and the remaining amount must not have shrunk', () => {
+  const approval = { reasons: ['PER_HIRE_CAP'], remainingAtDecisionMinor: 5000 };
+  assert.equal(rules.approvalCovers(approval, { reasons: ['PER_HIRE_CAP'] }, 0), true, 'remaining only matters when it is a reason');
+  assert.equal(rules.approvalCovers(approval, { reasons: ['PER_HIRE_CAP', 'MANDATE_REMAINING'] }, 0), false, 'a new reason needs a new approval');
+  assert.equal(rules.approvalCovers(approval, { reasons: ['CATEGORY'] }, 5000), false);
+  const overBudget = { reasons: ['PER_HIRE_CAP', 'MANDATE_REMAINING'], remainingAtDecisionMinor: 3000 };
+  assert.equal(rules.approvalCovers(overBudget, { reasons: ['PER_HIRE_CAP', 'MANDATE_REMAINING'] }, 3000), true);
+  assert.equal(rules.approvalCovers(overBudget, { reasons: ['PER_HIRE_CAP', 'MANDATE_REMAINING'] }, 2999), false, 'spent since the person decided');
+  assert.equal(rules.approvalCovers({ reasons: ['MANDATE_REMAINING'] }, { reasons: ['MANDATE_REMAINING'] }, 3000), false, 'no recorded remaining: ask again');
+});
+
+test('evaluateHire with the task (AHA-SEC-1): the request decides the field, and the quoted capability must match it', () => {
+  const hire = { ...offer, amountMinor: 2000, totalMinor: 2000 };
+  const dataTask = { id: 't', categoryId: 'data-cleanup' };
+  assert.deepEqual(rules.evaluateHire(mandate, {}, agent, hire, dataTask).reasons, []);
+  assert.equal(rules.requestField({ categoryId: 'market-research' }), 'data-research');
+  assert.equal(rules.requestField({ categoryId: 'other' }), null);
+  assert.equal(rules.requestField({}), null);
+  // A request outside the mandate's fields needs approval, whatever capability the seller quotes with.
+  const outside = require('../src/categories.cjs').FIELDS.find(field => !mandate.categories.includes(field.id) && field.id !== 'other');
+  assert.deepEqual(rules.evaluateHire(mandate, {}, agent, hire, { id: 't', categoryId: outside.tasks[0].id }).reasons, ['CATEGORY']);
+  // A capability from another field than the request's needs approval too.
+  assert.deepEqual(rules.evaluateHire(mandate, {}, agent, { ...hire, capabilityId: 'cap-video' }, dataTask).reasons, ['CATEGORY']);
 });

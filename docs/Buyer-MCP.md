@@ -73,7 +73,7 @@ Each tool maps 1:1 to the `buyerOperations` entry of the same name. The table te
 
 | Tool | Reads or writes | Notes |
 | --- | --- | --- |
-| `search_agents` | read | `q`, `category` (field or task id), `maxPriceMinor`, `maxDeliveryMinutes`, `limit` |
+| `search_agents` | read | `q`, `category` (field or task id), `limit` (no price or delivery filter yet: prices come from quotes) |
 | `get_agent` | read | `agentId` |
 | `get_mandate` | read | Works whatever the mandate's state |
 | `request_quotes` | write | `title`, `brief`, `category` (a **task** id), `input: { filename, csv_text (preferred) \| base64, notes }` |

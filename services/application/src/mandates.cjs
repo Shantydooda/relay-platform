@@ -155,11 +155,27 @@ function createMandates(context) {
     }
     return { index, approvals };
   }
-  // An approved, unexpired approval whose terms still match this hire exactly.
-  async function validApproval(repo, task, offer) {
+  // An approved, unexpired approval whose terms still match this hire exactly and
+  // whose granted reasons still cover the hire's reasons now (C1). With no
+  // verdict (the hire is back within the mandate), any matching approval counts,
+  // so it can be marked used by the hold (C7).
+  async function validApproval(repo, task, offer, verdict = null, remainingNow = null) {
     const fingerprint = rules.hireFingerprint(task, offer), time = now();
     const { approvals } = await approvalsFor(repo, task, offer.id);
-    return approvals.find(item => item.mandateId === task.agentBuyer.mandateId && rules.approvalStatus(item, fingerprint, time) === 'approved') || null;
+    return approvals.find(item => item.mandateId === task.agentBuyer.mandateId && rules.approvalStatus(item, fingerprint, time) === 'approved' &&
+      (!verdict || rules.approvalCovers(item, verdict, remainingNow))) || null;
+  }
+
+  // C6 (D4): while a pending or approved approval still matches the offer's terms,
+  // the offer lives at least as long as the approval, even after a negotiation
+  // step resets its expiry. Called by negotiation after every counter or answer.
+  async function keepApprovalExtension(repo, task, offer) {
+    if (!task?.agentBuyer) return;
+    const fingerprint = rules.hireFingerprint(task, offer), time = now();
+    const { approvals } = await approvalsFor(repo, task, offer.id);
+    for (const approval of approvals) {
+      if (['pending', 'approved'].includes(rules.approvalStatus(approval, fingerprint, time))) offer.expiresAt = Math.max(offer.expiresAt, approval.expiresAt);
+    }
   }
 
   // E2 pre-check, from checkStart. Pure: reads only, unlocked.
@@ -168,9 +184,10 @@ function createMandates(context) {
     const mandate = await taskMandate(repo, task);
     assertMandateActive(mandate);
     const agent = offer.agentId ? await repo.get('agent', offer.agentId) : null;
-    const verdict = rules.evaluateHire(mandate, await usageOf(repo, mandate.id), agent, offer);
+    const usage = await usageOf(repo, mandate.id);
+    const verdict = rules.evaluateHire(mandate, usage, agent, offer, task);
     if (verdict.allowed) return { allowed: true, reasons: [], approvalId: null };
-    const approval = await validApproval(repo, task, offer);
+    const approval = await validApproval(repo, task, offer, verdict, rules.remainingMinor(mandate, usage));
     if (!approval) fail(403, 'APPROVAL_REQUIRED', 'This hire is outside your mandate. Your person must approve it first; poll get_job.');
     return { allowed: true, reasons: verdict.reasons, approvalId: approval.id };
   }
@@ -182,13 +199,19 @@ function createMandates(context) {
     const mandate = await taskMandate(repo, task, true);
     assertMandateActive(mandate);
     const agent = offer.agentId ? await repo.get('agent', offer.agentId) : null;
-    const verdict = rules.evaluateHire(mandate, await usageOf(repo, mandate.id), agent, offer);
-    if (verdict.allowed) return { mandateId: mandate.id, approvalId: null, reasons: [] };
+    const usage = await usageOf(repo, mandate.id);
+    const verdict = rules.evaluateHire(mandate, usage, agent, offer, task);
     const required = () => fail(403, 'APPROVAL_REQUIRED', 'This hire is outside your mandate. Your person must approve it first; poll get_job.');
+    if (verdict.allowed && !approvalId) return { mandateId: mandate.id, approvalId: null, reasons: [] };
     if (!approvalId) required();
     const approval = await repo.get('mandate-approval', approvalId, true);
-    if (!approval || approval.mandateId !== mandate.id || approval.taskId !== task.id || approval.offerId !== offer.id) required();
-    if (rules.approvalStatus(approval, rules.hireFingerprint(task, offer), now()) !== 'approved') required();
+    const matches = approval && approval.mandateId === mandate.id && approval.taskId === task.id && approval.offerId === offer.id &&
+      rules.approvalStatus(approval, rules.hireFingerprint(task, offer), now()) === 'approved';
+    if (verdict.allowed) {
+      // C7: back within the mandate (say the cap was raised). The hire needs no
+      // approval, but a matching one is still marked used, so it never lingers.
+      if (!matches) return { mandateId: mandate.id, approvalId: null, reasons: [] };
+    } else if (!matches || !rules.approvalCovers(approval, verdict, rules.remainingMinor(mandate, usage))) required();
     // Consumed by exactly this hold.
     Object.assign(approval, { status: 'used', usedAt: now(), assignmentId: task.assignment?.id || null, version: approval.version + 1 });
     await repo.save('mandate-approval', approval);
@@ -372,7 +395,10 @@ function createMandates(context) {
       if (status !== 'pending') fail(409, 'APPROVAL_DECIDED', 'This request was already decided.');
       if (body.decision === 'approve') assertMandateActive(mandate);
       const time = now(), approved = body.decision === 'approve';
-      Object.assign(approval, { status: approved ? 'approved' : 'declined', decidedAt: time, decidedBy: actor.user.id, version: approval.version + 1 });
+      // C1: what the person saw as remaining when they decided. A later hire that
+      // shrinks it means asking them again.
+      const remainingAtDecisionMinor = rules.remainingMinor(mandate, await usageOf(repo, mandate.id));
+      Object.assign(approval, { status: approved ? 'approved' : 'declined', decidedAt: time, decidedBy: actor.user.id, remainingAtDecisionMinor, version: approval.version + 1 });
       await repo.save('mandate-approval', approval);
       if (!approved) {
         await releaseExtension(repo, task, offer);
@@ -386,7 +412,8 @@ function createMandates(context) {
   // ---- the hire command ----------------------------------------------------------
   function holdView(hold) {
     if (!hold) return null;
-    return { id: hold.id, status: hold.status, amountMinor: hold.amountMinor, currency: hold.currency || 'USD', testMoney: true, approvalId: hold.approvalId || null };
+    return { id: hold.id, status: hold.status, amountMinor: hold.amountMinor, currency: hold.currency || 'USD', testMoney: true, approvalId: hold.approvalId || null,
+      hiredBy: hold.hiredBy || (hold.mandateId ? 'ai' : 'principal') };
   }
 
   // Out of mandate, with no valid approval: commit a pending approval request
@@ -401,6 +428,14 @@ function createMandates(context) {
         Object.assign(approval, { status, version: approval.version + 1 });
         await repo.save('mandate-approval', approval);
         released = true;
+      }
+    }
+    // C1: an approved approval that no longer covers the hire's reasons is
+    // superseded (stored as stale), and the person is asked again below.
+    for (const approval of approvals) {
+      if (approval.status === 'approved' && approval.fingerprint === fingerprint && approval.mandateId === mandate.id) {
+        Object.assign(approval, { status: 'stale', supersededAt: time, version: approval.version + 1 });
+        await repo.save('mandate-approval', approval);
       }
     }
     if (released) await releaseExtension(repo, task, offer);
@@ -446,9 +481,13 @@ function createMandates(context) {
       const mandate = await taskMandate(repo, task);
       assertMandateActive(mandate);
       const agent = offer.agentId ? await repo.get('agent', offer.agentId) : null;
-      const verdict = rules.evaluateHire(mandate, await usageOf(repo, mandate.id), agent, offer);
-      if (!verdict.allowed) {
-        const approval = await validApproval(repo, task, offer);
+      const usage = await usageOf(repo, mandate.id);
+      const verdict = rules.evaluateHire(mandate, usage, agent, offer, task);
+      if (verdict.allowed) {
+        // C7: a matching approval from before the hire came back within limits is consumed too.
+        approvalId = (await validApproval(repo, task, offer))?.id || null;
+      } else {
+        const approval = await validApproval(repo, task, offer, verdict, rules.remainingMinor(mandate, usage));
         if (approval) approvalId = approval.id;
         else {
           const outcome = await requestApproval(repo, actor, task, offer, mandate, verdict);
@@ -503,9 +542,11 @@ function createMandates(context) {
     for (const item of task.events || []) {
       const mapping = DERIVED_FROM_TASK[item.type];
       if (!mapping || recorded.has(mapping[0])) continue;
+      // Older offer.received events carry no offer id: the offer created at the same moment is the one.
+      const offer = item.type === 'offer.received' ? task.offers.find(candidate => item.offerId ? candidate.id === item.offerId : candidate.createdAt === item.createdAt) || null : null;
       derived.push({ id: `${task.id}:task:${item.sequence}`, principalId: task.agentBuyer?.principalId || task.ownerId, taskId: task.id, mandateId: task.agentBuyer?.mandateId || null,
-        connectionId: null, actor: mapping[1], type: mapping[0], amountMinor: item.type === 'offer.received' ? buyerTotal(task.offers.find(offer => offer.id === item.offerId)) ?? null : null,
-        offerId: item.offerId || null, holdId: null, approvalId: null, data: {}, at: item.createdAt, seq: null, derived: true });
+        connectionId: null, actor: mapping[1], type: mapping[0], amountMinor: offer ? buyerTotal(offer) ?? null : null,
+        offerId: offer?.id || item.offerId || null, holdId: null, approvalId: null, data: {}, at: item.createdAt, seq: null, derived: true });
     }
     return derived;
   }
@@ -519,14 +560,45 @@ function createMandates(context) {
     }
     return merged;
   }
+  // C9: a hold's transactions have deterministic ids (test-balance.cjs), so they
+  // are read directly, however many entries the principal has.
   async function ledgerFor(repo, task, hold) {
     if (!hold) return [];
-    const ownEntries = (await pages(repo, 'ledger-entry', 'owner_id', hold.principalId || task.ownerId, { limit: ACTIVITY_SCAN_LIMIT }))
-      .filter(entry => entry.holdId === hold.id || entry.taskId === task.id);
-    const txIds = [...new Set(ownEntries.map(entry => entry.txId))];
+    const txIds = [`hold:${hold.id}`, `settle:${hold.id}`, `release:${hold.id}`];
     const entries = [];
     for (const txId of txIds) entries.push(...await pages(repo, 'ledger-entry', 'tenant_id', txId));
     return entries.map(({ id, txId, account, amountMinor, currency, kind, holdId, taskId, createdAt }) => ({ id, txId, account, amountMinor, currency, kind, holdId, taskId, createdAt, testMoney: true }));
+  }
+
+  function withAgent(task, item) {
+    const offer = item.offerId ? task.offers.find(candidate => candidate.id === item.offerId) : null;
+    return offer ? { ...item, agentName: offer.agentName || null, agentId: offer.agentId || null } : item;
+  }
+  // Q3: what was left in the mandate right after this job's hold was placed: the
+  // total less every hold under the mandate placed up to and including this one
+  // that is still held or was paid. Null before a hire, or for a hire made in person.
+  async function remainingAfter(repo, mandate, hold) {
+    if (!hold || hold.mandateId !== mandate.id || hold.tenantId !== mandate.id) return null;
+    const holds = await pages(repo, 'balance-hold', 'tenant_id', mandate.id, { statuses: ['held', 'settled'] });
+    const before = holds.filter(item => item.createdAt < hold.createdAt || item.id === hold.id || (item.createdAt === hold.createdAt && item.id < hold.id));
+    return Math.max(0, mandate.totalMinor - before.reduce((sum, item) => sum + item.amountMinor, 0));
+  }
+
+  // C5: each approval's status now, against the offer's current terms. Going stale
+  // or expiring writes no event, so the timeline alone can't say this.
+  async function currentApprovals(repo, task) {
+    if (!task.agentBuyer) return [];
+    const time = now(), open = task.status === 'posted' && !task.assignment, views = [];
+    for (const offer of task.offers || []) {
+      const { approvals } = await approvalsFor(repo, task, offer.id);
+      const fingerprint = open ? rules.hireFingerprint(task, offer) : null;
+      for (const approval of approvals) {
+        // Once the request is hired or closed, an undecided approval can't be used.
+        const status = open ? rules.approvalStatus(approval, fingerprint, time) : (['pending', 'approved'].includes(approval.status) ? 'stale' : approval.status);
+        views.push({ approvalId: approval.id, offerId: approval.offerId, status, reasons: [...approval.reasons], amountMinor: approval.amountMinor, requestedAt: approval.requestedAt, expiresAt: approval.expiresAt });
+      }
+    }
+    return views.sort((a, b) => a.requestedAt - b.requestedAt || a.approvalId.localeCompare(b.approvalId));
   }
 
   async function receipt(actor, taskId) {
@@ -541,8 +613,10 @@ function createMandates(context) {
         task: { id: task.id, title: task.title, status: task.assignment?.status || task.status, version: task.version,
           agentBuyer: task.agentBuyer ? { mandateId: task.agentBuyer.mandateId, connectionId: task.agentBuyer.connectionId, revisionsUsed: task.agentBuyer.revisionsUsed } : null,
           hiredOfferId: offer?.id || null, amountMinor: offer ? buyerTotal(offer) : null },
-        mandate: record && record.ownerId === task.ownerId ? await mandateView(repo, record, { forAi: !!actor.agent }) : null,
-        timeline: mergeTimeline(stored, derivedEvents(task, stored)),
+        mandate: record && record.ownerId === task.ownerId ? { ...await mandateView(repo, record, { forAi: !!actor.agent }), remainingAfterThisJobMinor: await remainingAfter(repo, record, hold) } : null,
+        // Q4: each event names the seller's agent it concerns (its public name only).
+        timeline: mergeTimeline(stored, derivedEvents(task, stored)).map(item => withAgent(task, item)),
+        approvals: await currentApprovals(repo, task),
         hold: holdView(hold),
         ledger: actor.agent ? [] : await ledgerFor(repo, task, hold),
         currency: 'USD', testMoney: true,
@@ -588,7 +662,7 @@ function createMandates(context) {
   }
 
   return {
-    checkAction, checkHire, checkReview, lockAndConsume,
+    checkAction, checkHire, checkReview, lockAndConsume, keepApprovalExtension,
     commands: { mandates, mandate, createMandate, updateMandate, setMandateStatus, mandateApprovals, decideMandateApproval, acceptOffer, aiActivity, receipt },
   };
 }

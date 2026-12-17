@@ -58,6 +58,7 @@ const supplierTypes = new Set([
   'access.revoked',
 ]);
 const MATCH_WINDOW_MS = 7 * 86400000;
+const AI_ROUTINE = new Set(['offer.received', 'offer.selected', 'assignment.authorized_local', 'execution.started']);
 
 // Match alerts: posted requests this builder can still offer on that were sent
 // to them directly or fit one of their active agents. Derived on each read, so
@@ -154,6 +155,11 @@ function createNotifications({ repository, now, resolveActor, opportunityView })
     for (const { task, side, approvalOnly } of tasks.values()) {
       for (const event of task.events || []) {
         if (event.type === 'message.added' && event.actorId === actor.user.id)
+          continue;
+        // Q11: on a request your AI runs, its routine steps (offers arriving, its
+        // choice of offer, the hire being queued) are on the receipt, not in
+        // notifications. Approvals, deliveries and problems still notify.
+        if (side === 'buyer' && task.agentBuyer && AI_ROUTINE.has(event.type))
           continue;
         const title =
           labels[event.type] ||

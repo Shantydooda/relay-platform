@@ -136,7 +136,7 @@ function assertSellerTextWrapped(value, where) {
 }
 
 const SNAPSHOT = {
-  search_agents: ['agents', 'agents[].agentId', 'agents[].builder', 'agents[].builder.text', 'agents[].builder.untrusted', 'agents[].categoryIds', 'agents[].currency', 'agents[].evidence', 'agents[].evidence.accepted', 'agents[].evidence.acceptedRate', 'agents[].evidence.accepted_after_revision', 'agents[].evidence.accepted_first_time', 'agents[].evidence.basis', 'agents[].evidence.cancelled', 'agents[].evidence.failed', 'agents[].evidence.refunded', 'agents[].evidence.runs', 'agents[].evidence.testMoneyLabel', 'agents[].evidence.testMoneyRuns', 'agents[].evidence.typicalPriceMinor', 'agents[].evidence.windowDays', 'agents[].fieldIds', 'agents[].isNew', 'agents[].name', 'agents[].name.text', 'agents[].name.untrusted', 'agents[].purpose', 'agents[].purpose.text', 'agents[].purpose.untrusted', 'agents[].reference', 'agents[].referenceLabel', 'agents[].relayTestPassed', 'agents[].typicalPriceMinor', 'agents[].waysToBuy', 'count', 'filters', 'filters.category', 'filters.limit', 'filters.maxDeliveryMinutes', 'filters.maxPriceMinor', 'filters.q', 'nextStep', 'summary', 'testMoney'],
+  search_agents: ['agents', 'agents[].agentId', 'agents[].builder', 'agents[].builder.text', 'agents[].builder.untrusted', 'agents[].categoryIds', 'agents[].currency', 'agents[].evidence', 'agents[].evidence.accepted', 'agents[].evidence.acceptedRate', 'agents[].evidence.accepted_after_revision', 'agents[].evidence.accepted_first_time', 'agents[].evidence.basis', 'agents[].evidence.cancelled', 'agents[].evidence.failed', 'agents[].evidence.refunded', 'agents[].evidence.runs', 'agents[].evidence.testMoneyLabel', 'agents[].evidence.testMoneyRuns', 'agents[].evidence.typicalPriceMinor', 'agents[].evidence.windowDays', 'agents[].fieldIds', 'agents[].isNew', 'agents[].name', 'agents[].name.text', 'agents[].name.untrusted', 'agents[].purpose', 'agents[].purpose.text', 'agents[].purpose.untrusted', 'agents[].reference', 'agents[].referenceLabel', 'agents[].relayTestPassed', 'agents[].typicalPriceMinor', 'agents[].waysToBuy', 'count', 'filters', 'filters.category', 'filters.limit', 'filters.q', 'nextStep', 'summary', 'testMoney'],
   get_mandate: ['balance', 'balance.availableMinor', 'balance.currency', 'balance.grantedMinor', 'balance.heldMinor', 'balance.settledMinor', 'balance.testMoney', 'mandate', 'mandate.acceptBy', 'mandate.categories', 'mandate.expiresAt', 'mandate.mandateId', 'mandate.name', 'mandate.perHireCapMinor', 'mandate.remainingMinor', 'mandate.revisionsWithoutAsking', 'mandate.state', 'mandate.totalMinor', 'mandate.usedMinor', 'summary', 'testMoney'],
   request_quotes: ['input', 'input.filename', 'input.filename.text', 'input.filename.untrusted', 'input.sha256', 'input.size', 'nextStep', 'state', 'suggestedWaitSeconds', 'summary', 'taskId', 'testMoney', 'version'],
   accept_offer: ['assignmentId', 'hold', 'hold.amountMinor', 'hold.holdId', 'hold.status', 'nextStep', 'status', 'summary', 'taskId', 'testMoney'],
@@ -317,11 +317,73 @@ test('per-connection rate limits answer 429 with retryAfterSeconds', async () =>
   assert.deepEqual([limited.status, limited.code], [429, 'RATE_LIMITED']);
   assert.ok(limited.retryAfterSeconds >= 1 && limited.retryAfterSeconds <= 60);
   assert.equal((await ops.search_agents(other, {})).count >= 0, true, 'another connection has its own bucket');
-  await ops.get_job(principal, { taskId: store.ids.task }); // reads other than search are not limited
+  await ops.get_job(principal, { taskId: store.ids.task }); // reads have their own, larger bucket (AHA-SEC-3)
   for (let index = 0; index < 10; index++) await ops.request_quotes(principal, { title: 'x', brief: 'y', category: 'data-cleanup' });
   await assert.rejects(ops.request_quotes(principal, { title: 'x', brief: 'y', category: 'data-cleanup' }), { status: 429 });
   for (let index = 0; index < 20; index++) await ops.counter_offer(principal, { taskId: store.ids.task, offerId: store.ids.offer, amountMinor: 1000 });
   await assert.rejects(ops.counter_offer(principal, { taskId: store.ids.task, offerId: store.ids.offer, amountMinor: 1000 }), { status: 429 });
+});
+
+test('AHA-SEC-3: reads are limited per connection, and each connection has at most four calls in flight', async () => {
+  const store = fakeStore();
+  const { principal } = principalFor(store);
+  const ops = buyerOperations(store);
+  for (let index = 0; index < 120; index++) await ops.get_job(principal, { taskId: store.ids.task });
+  const limited = await ops.get_job(principal, { taskId: store.ids.task }).catch(error => error);
+  assert.deepEqual([limited.status, limited.code], [429, 'RATE_LIMITED']);
+  await assert.rejects(ops.list_offers(principal, { taskId: store.ids.task }), { status: 429 }, 'every read shares the read bucket');
+  // In flight: a slow store holds four calls; the fifth is refused at once, and a slot frees on completion.
+  const slow = fakeStore();
+  const gate = [];
+  const original = slow.detail;
+  slow.detail = (...args) => new Promise(resolve => gate.push(() => resolve(original(...args))));
+  const caller = principalFor(slow).principal;
+  const slowOps = buyerOperations(slow);
+  const running = Array.from({ length: 4 }, () => slowOps.get_delivery(caller, { taskId: slow.ids.task }));
+  await new Promise(resolve => setImmediate(resolve));
+  const fifth = await slowOps.get_delivery(caller, { taskId: slow.ids.task }).catch(error => error);
+  assert.deepEqual([fifth.status, fifth.code], [429, 'RATE_LIMITED']);
+  assert.equal((await slowOps.get_mandate(principalFor(slow).principal, {})).testMoney, true, 'another connection is not affected');
+  gate.splice(0).forEach(open => open());
+  await Promise.all(running);
+  slow.detail = original;
+  assert.equal((await slowOps.get_delivery(caller, { taskId: slow.ids.task })).taskId, slow.ids.task, 'slots are released');
+});
+
+test('C4: search refuses price and delivery filters instead of silently ignoring them', async () => {
+  const store = fakeStore();
+  const { principal } = principalFor(store);
+  const ops = buyerOperations(store);
+  for (const input of [{ maxPriceMinor: 1000 }, { maxDeliveryMinutes: 60 }]) {
+    const error = await ops.search_agents(principal, input).catch(failure => failure);
+    assert.deepEqual([error.status, error.code, error.nextStep], [400, 'FILTER_UNAVAILABLE', NEXT_STEPS.FILTER_UNAVAILABLE]);
+  }
+  const tool = require('../../../packages/buyer-mcp/src/tools.cjs').TOOLS.find(item => item.name === 'search_agents');
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['category', 'limit', 'q'], 'the MCP tool no longer offers them');
+});
+
+test('C5: get_job reports a stale or expired approval and tells the AI to ask again', async () => {
+  const store = fakeStore();
+  const { principal } = principalFor(store);
+  const ops = buyerOperations(store);
+  store.state.timeline = [{ type: 'approval.requested', approvalId: store.ids.approval, offerId: store.ids.offer, actor: 'ai', at: Date.now() }];
+  const receipt = store.receipt;
+  for (const status of ['stale', 'expired']) {
+    store.receipt = async (...args) => ({ ...(await receipt(...args)), approvals: [{ approvalId: store.ids.approval, offerId: store.ids.offer, status }] });
+    const job = await ops.get_job(principal, { taskId: store.ids.task });
+    assert.equal(job.approval.status, status);
+    assert.match(job.nextStep, /call accept_offer again/i);
+    assert.equal(job.suggestedWaitSeconds, 0, 'no more waiting on a decision that can’t come');
+  }
+  // accept_offer's D11 key changes with the current status, so the next accept is a new command.
+  const keys = [];
+  for (const status of ['pending', 'stale']) {
+    store.receipt = async (...args) => ({ ...(await receipt(...args)), approvals: [{ approvalId: store.ids.approval, offerId: store.ids.offer, status }] });
+    store.state.acceptResult = { status: 'needs_approval', approvalId: store.ids.approval, reasons: ['PER_HIRE_CAP'] };
+    await ops.accept_offer(principal, { taskId: store.ids.task, offerId: store.ids.offer, expectedVersion: 3, request_key: 'accept-key-c5' });
+    keys.push(store.calls.filter(call => call.name === 'acceptOffer').at(-1).args[3]);
+  }
+  assert.notEqual(keys[0], keys[1]);
 });
 
 test('errors an AI must act on carry a next step; review and cancel pick the delivery and the right command', async () => {
@@ -370,6 +432,26 @@ async function serveFake(t, port) {
   };
   return { store, origin, call };
 }
+
+test('AHA-SEC-3 HTTP: failed bearer sign-ins and token requests are limited per client address', async t => {
+  const s = await serveFake(t, 4281);
+  const { HttpError } = require('../../../packages/contracts/src/input.cjs');
+  s.store.exchangeOAuthToken = async () => { throw new HttpError(400, 'invalid_grant', 'The authorization code is not valid.'); };
+  // 30 failed sign-ins answer 401; after that the address is refused before the token is even read.
+  for (let index = 0; index < 30; index++) assert.equal((await s.call('/v1/buyer/agents', { headers: { Authorization: 'Bearer rba_wrong' } })).status, 401);
+  const refused = await s.call('/v1/buyer/agents', { headers: { Authorization: 'Bearer rba_wrong' } });
+  assert.deepEqual([refused.status, refused.body.error.code], [429, 'RATE_LIMITED']);
+  assert.ok(Number(refused.headers.get('retry-after')) >= 1);
+  const { token } = principalFor(s.store);
+  assert.equal((await s.call('/v1/buyer/agents', { headers: { Authorization: `Bearer ${token}` } })).status, 429, 'the same address waits, even with a good token');
+  const mcp = await s.call('/mcp', { method: 'POST', headers: { Authorization: 'Bearer rba_wrong' }, body: { jsonrpc: '2.0', id: 1, method: 'ping' } });
+  assert.equal(mcp.status, 429, '/mcp shares the budget');
+  // Token requests: 30 per minute per address.
+  const form = { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'grant_type=authorization_code&code=x' };
+  for (let index = 0; index < 30; index++) assert.equal((await s.call('/oauth/token', form)).status, 400);
+  const slow = await s.call('/oauth/token', form);
+  assert.deepEqual([slow.status, slow.body.error], [429, 'rate_limited']);
+});
 
 test('HTTP: bearer only, no Origin, WWW-Authenticate on 401, mandate state as 403, 413 and 429', async t => {
   const s = await serveFake(t, 4265);

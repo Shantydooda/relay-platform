@@ -198,10 +198,13 @@ function createApplication({ repository, now = Date.now, localExecution = false,
     if (!mandate || mandate.ownerId !== actor.user.id) fail(403, 'MANDATE_TENANT', 'Your AI can only post requests in the workspace its mandate covers.');
     return { ...body, tenantId: mandate.tenantId };
   }
-  async function agentBuyerStamp(repo, actor, tenantId) {
+  async function agentBuyerStamp(repo, actor, tenantId, categoryId) {
     const mandate = await repo.get('mandate', actor.agent.mandateId);
     if (!mandate || mandate.ownerId !== actor.user.id || mandate.tenantId !== tenantId) fail(403, 'MANDATE_TENANT', 'Your AI can only post requests in the workspace its mandate covers.');
     await context.mandates.checkAction(repo, actor, 'request');
+    // AHA-SEC-1: an AI posts only in the categories its mandate covers.
+    const field = require('../../../packages/domain/src/mandate.cjs').requestField({ categoryId });
+    if (!field || !mandate.categories.includes(field)) fail(403, 'CATEGORY_OUTSIDE_MANDATE', 'This category is outside your mandate. Ask your person to add it in Relay, or choose a category the mandate covers.');
     return { principalId: actor.user.id, connectionId: actor.agent.connectionId, mandateId: actor.agent.mandateId, revisionsUsed: 0 };
   }
   async function createTask(actor, body, key) {
@@ -270,7 +273,7 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       } else if (body.preferenceMode !== undefined || body.discoverySource !== undefined) {
         fail(400, 'INVALID_INPUT', 'A routing preference requires an available agent.');
       }
-      const agentBuyer = actor.agent ? await agentBuyerStamp(repo, actor, body.tenantId) : null;
+      const agentBuyer = actor.agent ? await agentBuyerStamp(repo, actor, body.tenantId, body.categoryId) : null;
       const task = newTask({ id, actor, tenantId: body.tenantId, title, brief, time, preferredAgentId, preferredOperatorId, acquisition, repeatHireOf, retryOf });
       if (agentBuyer) task.agentBuyer = agentBuyer;
       if (body.projectId !== undefined) task.projectId = (await context.projects.checkFiling(repo, actor, body.tenantId, body.projectId)).id;
@@ -497,6 +500,14 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       expected(task, body.expectedVersion);
       const capability = agent.capabilities.find(item => item.id === body.capabilityId);
       if (!capability) notFound();
+      // AHA-SEC-1: on an AI's request the quoted capability must be in the request's
+      // field, so a seller can't pick which mandate category a hire is checked against.
+      if (task.agentBuyer) {
+        const mandateRules = require('../../../packages/domain/src/mandate.cjs');
+        const field = mandateRules.requestField(task);
+        if (field && mandateRules.hireField(agent, { capabilityId: capability.id }) !== field)
+          fail(409, 'CAPABILITY_MISMATCH', 'Quote with a capability in this request’s category.');
+      }
       if (runtime && (runtime.agentId !== agent.id || runtime.credentialHash !== agent.credentialHash || !agent.rules.automaticRequested)) fail(403, 'BIDDING_DISABLED', 'Automatic bidding is disabled.');
       if (runtime && currency !== (agent.rules.currency || 'USD')) fail(409, 'CURRENCY_UNSUPPORTED', 'Offer currency must match the agent quoting rules.');
       if (runtime && body.amountMinor < agent.rules.minimumPayout) fail(409, 'PRICE_LIMIT', 'Offer is below the configured minimum.');
@@ -515,7 +526,7 @@ function createApplication({ repository, now = Date.now, localExecution = false,
       Object.assign(offer, context.negotiation.openOffer(task, agent, offer)); // AHA-V1:open-offer
       pricing.priced(offer);
       if (milestones) offer.milestones = engagementRules.priceMilestones(milestones, pricing.price);
-      task.offers.push(offer); event(task, actor.user.id, 'offer.received', now()); await saveTask(repo, task);
+      task.offers.push(offer); event(task, actor.user.id, 'offer.received', now(), offer.id); await saveTask(repo, task);
       await repo.save('offer-index', { id: offer.id, ownerId: actor.user.id, taskId: id, offerId: offer.id });
       return { taskId: id, offerId: offer.id };
     });

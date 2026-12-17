@@ -132,21 +132,34 @@ for (const adapter of ['sqlite', 'postgres']) {
     assert.deepEqual((await f.accept(ai, last.taskId, last.offerId, last.version)).reasons, ['MANDATE_REMAINING']);
   });
 
-  test(`${adapter}: the hire category comes from the agent's capability, not the offer label (D14)`, async t => {
+  test(`${adapter}: the hire category comes from the request and the quoted capability, never the offer label (D14, AHA-SEC-1)`, async t => {
     const f = await setup(t, adapter);
-    const { ai } = await buyerAi(f);
+    const { mandate, ai } = await buyerAi(f);
     // data-cleanup is a data-research task: inside the mandate.
     const cleanup = await f.quoted(ai);
     await f.editOffer(cleanup.taskId, cleanup.offerId, offer => { offer.category = 'Video editing'; });
     assert.equal((await f.acceptNow(ai, cleanup.taskId, cleanup.offerId)).status, 'hired', 'a misleading display label changes nothing');
-    // A design-media capability is outside it. (WS3's visibleTo only shows an AI
-    // request to agents serving its field, so the request is filed under video.)
-    const video = await f.quoted(ai, { seller: f.designer, categoryId: 'video' });
-    assert.deepEqual((await f.accept(ai, video.taskId, video.offerId, video.version)).reasons, ['CATEGORY']);
-    // "other" never matches.
-    const other = await f.sellerAgent('Odd jobs', 'other', 'Odd jobs');
-    const odd = await f.quoted(ai, { seller: other, categoryId: 'other' });
-    assert.deepEqual((await f.accept(ai, odd.taskId, odd.offerId, odd.version)).reasons, ['CATEGORY']);
+    // AHA-SEC-1: the AI can't post outside its mandate's categories, nor in "other".
+    await assert.rejects(f.posted(ai, 'video'), { status: 403, code: 'CATEGORY_OUTSIDE_MANDATE' });
+    await assert.rejects(f.posted(ai, 'outreach'), { status: 403, code: 'CATEGORY_OUTSIDE_MANDATE' });
+    await assert.rejects(f.posted(ai, 'other'), { status: 403, code: 'CATEGORY_OUTSIDE_MANDATE' });
+
+    // A two-capability seller (data-cleanup and outreach) can't choose the field a hire is checked against.
+    const both = await f.sellerAgent('Two hats', 'data-cleanup', undefined, ['outreach']);
+    const dataTask = await f.posted(ai, 'data-cleanup');
+    await assert.rejects(f.quoteOn(dataTask, { seller: both, capabilityId: both.capabilityIds.outreach }), { status: 409, code: 'CAPABILITY_MISMATCH' }, 'a capability from another field can’t quote');
+    // With sales & marketing allowed, the AI posts an outreach request; then the person narrows the mandate.
+    const wider = await f.app.updateMandate(f.principal, mandate.id, { categories: ['data-research', 'sales-marketing'], expectedVersion: mandate.version }, f.key());
+    const outreachTask = await f.posted(ai, 'outreach');
+    await assert.rejects(f.quoteOn(outreachTask, { seller: both, capabilityId: both.capabilityIds['data-cleanup'] }), { status: 409, code: 'CAPABILITY_MISMATCH' }, 'the reviewer’s repro: an in-mandate capability on an outreach request');
+    const outreach = await f.quoteOn(outreachTask, { seller: both, capabilityId: both.capabilityIds.outreach });
+    await f.app.updateMandate(f.principal, mandate.id, { categories: ['data-research'], expectedVersion: wider.version }, f.key());
+    const asked = await f.accept(ai, outreach.taskId, outreach.offerId, outreach.version);
+    assert.equal(asked.status, 'needs_approval', 'no hire without approval outside the mandate');
+    assert.deepEqual(asked.reasons, ['CATEGORY']);
+    // A forged offer (capability from the mandate's field on an outreach request) is still checked by the request's field.
+    await f.editOffer(outreach.taskId, outreach.offerId, offer => { offer.capabilityId = both.capabilityIds['data-cleanup']; });
+    assert.deepEqual((await f.acceptNow(ai, outreach.taskId, outreach.offerId)).reasons, ['CATEGORY']);
   });
 
   test(`${adapter}: approve at +11 minutes, after the 10-minute offer TTL, and the second accept hires (D4)`, async t => {
@@ -523,5 +536,188 @@ for (const adapter of ['sqlite', 'postgres']) {
     const after = await f.quoted(f.ai(mandate.id));
     await assert.rejects(f.accept(ai, after.taskId, after.offerId, after.version), { status: 404 }, 'another connection’s task');
     await assert.rejects(f.app.createTask(ai, { title: 'More', brief: 'Another CSV.', categoryId: 'data-cleanup' }, f.key()), { status: 403, code: 'CONNECTION_REVOKED' });
+  });
+
+  // ---- Fix round 1 (docs/reviews/aha-correctness.md) -------------------------------
+  test(`${adapter}: C1 an approval granted for one reason never covers a hire that now also breaks another`, async t => {
+    const f = await setup(t, adapter);
+    const { mandate, ai } = await buyerAi(f, { totalMinor: 5000, perHireCapMinor: 2500 });
+    const big = await f.quoted(ai, { amountMinor: 4000 });
+    const asked = await f.accept(ai, big.taskId, big.offerId, big.version);
+    assert.deepEqual(asked.reasons, ['PER_HIRE_CAP']);
+    const approved = await f.app.decideMandateApproval(f.principal, asked.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    assert.equal(approved.status, 'approved');
+    // Two in-mandate hires use up the whole budget.
+    for (let i = 0; i < 2; i++) {
+      const small = await f.quoted(ai, { amountMinor: 2500 });
+      assert.equal((await f.accept(ai, small.taskId, small.offerId, small.version)).status, 'hired');
+    }
+    // The old approval (PER_HIRE_CAP only) no longer covers MANDATE_REMAINING: the person is asked again.
+    const again = await f.acceptNow(ai, big.taskId, big.offerId);
+    assert.equal(again.status, 'needs_approval');
+    assert.deepEqual(again.reasons, ['PER_HIRE_CAP', 'MANDATE_REMAINING']);
+    assert.notEqual(again.approvalId, asked.approvalId);
+    assert.equal((await f.approval(asked.approvalId)).status, 'stale', 'the narrower approval is superseded');
+    assert.equal((await f.holds(mandate.id)).reduce((sum, hold) => sum + hold.amountMinor, 0), 5000, 'nothing over the mandate without the person’s say-so');
+    // The person can still approve going over, knowingly; then the hire goes through.
+    await f.app.decideMandateApproval(f.principal, again.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    assert.equal((await f.acceptNow(ai, big.taskId, big.offerId)).status, 'hired');
+    assert.equal((await f.approval(again.approvalId)).remainingAtDecisionMinor, 0);
+  });
+
+  test(`${adapter}: C1 an over-budget approval lapses if more is spent before the hire`, async t => {
+    const f = await setup(t, adapter);
+    const { ai } = await buyerAi(f, { totalMinor: 5000, perHireCapMinor: 5000 });
+    const first = await f.quoted(ai, { amountMinor: 3000 });
+    assert.equal((await f.accept(ai, first.taskId, first.offerId, first.version)).status, 'hired');
+    const big = await f.quoted(ai, { amountMinor: 2500 });
+    const asked = await f.accept(ai, big.taskId, big.offerId, big.version);
+    assert.deepEqual(asked.reasons, ['MANDATE_REMAINING']);
+    await f.app.decideMandateApproval(f.principal, asked.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    assert.equal((await f.approval(asked.approvalId)).remainingAtDecisionMinor, 2000);
+    const more = await f.quoted(ai, { amountMinor: 1000 });
+    assert.equal((await f.accept(ai, more.taskId, more.offerId, more.version)).status, 'hired');
+    const again = await f.acceptNow(ai, big.taskId, big.offerId);
+    assert.equal(again.status, 'needs_approval', 'the person saw $20 left; only $10 is left now');
+  });
+
+  test(`${adapter}: C2 an AI can't cancel after a delivery, even once it asked for a revision`, async t => {
+    const f = await setup(t, adapter);
+    const { mandate, ai } = await buyerAi(f, { acceptBy: 'ai', revisionsWithoutAsking: true });
+    const job = await f.quoted(ai);
+    await f.accept(ai, job.taskId, job.offerId, job.version);
+    const delivered = await f.deliver(job.taskId);
+    await f.app.reviewDelivery(ai, job.taskId, 'request-revision', { expectedVersion: await f.version(job.taskId), submissionId: delivered.submissionId, notes: 'Sort rows descending' }, f.key());
+    assert.equal((await f.readTask(job.taskId)).assignment.status, 'queued');
+    await assert.rejects(f.app.cancelExecution(ai, job.taskId, { expectedVersion: await f.version(job.taskId), reason: 'Refund me' }, f.key()), { status: 403, code: 'PRINCIPAL_MUST_DECIDE' });
+    assert.equal((await f.holds(mandate.id)).find(item => item.taskId === job.taskId).status, 'held');
+    // The person may still cancel in person.
+    await f.app.cancelExecution(f.principal, job.taskId, { expectedVersion: await f.version(job.taskId), reason: 'Stopping' }, f.key());
+    assert.equal((await f.readTask(job.taskId)).assignment.status, 'cancelled');
+  });
+
+  test(`${adapter}: C3 a counter on another offer while one waits for approval reaches its seller`, async t => {
+    const f = await setup(t, adapter);
+    const { ai } = await buyerAi(f);
+    const second = await f.sellerAgent('Second cleaner', 'data-cleanup');
+    const taskId = await f.posted(ai);
+    const a = await f.quoteOn(taskId, { amountMinor: 4000 });
+    const b = await f.quoteOn(taskId, { amountMinor: 3000, seller: second });
+    const asked = await f.acceptNow(ai, taskId, a.offerId);
+    assert.equal(asked.status, 'needs_approval');
+    assert.equal((await f.readTask(taskId)).selectedOfferId, a.offerId);
+    await f.app.counterOffer(ai, taskId, b.offerId, { amountMinor: 2400, expectedVersion: await f.version(taskId) }, f.key());
+    const feed = await f.app.negotiations(second.runtime);
+    assert.deepEqual(feed.map(row => row.offerId), [b.offerId], 'the seller sees the counter');
+    await f.app.respondToCounter(second.runtime, taskId, b.offerId, { action: 'accept', round: feed[0].round }, f.key());
+    const hired = await f.acceptNow(ai, taskId, b.offerId);
+    assert.equal(hired.status, 'hired');
+    assert.equal(hired.amountMinor, 2400);
+  });
+
+  test(`${adapter}: C5 the receipt reports each approval's status now, stale or expired included`, async t => {
+    const f = await setup(t, adapter);
+    const { ai } = await buyerAi(f);
+    const big = await f.quoted(ai, { amountMinor: 4000 });
+    const asked = await f.accept(ai, big.taskId, big.offerId, big.version);
+    const status = async () => (await f.app.receipt(f.principal, big.taskId)).approvals.find(item => item.approvalId === asked.approvalId).status;
+    assert.equal(await status(), 'pending');
+    // The seller's price changes: the approval is stale although no event says so.
+    await f.editOffer(big.taskId, big.offerId, offer => { offer.amountMinor = 3900; offer.totalMinor = 3900; });
+    assert.equal(await status(), 'stale');
+    const other = await f.quoted(ai, { amountMinor: 4000 });
+    const second = await f.accept(ai, other.taskId, other.offerId, other.version);
+    f.advance(DAY + 1);
+    assert.equal((await f.app.receipt(f.principal, other.taskId)).approvals.find(item => item.approvalId === second.approvalId).status, 'expired');
+    // The AI's own receipt carries the same statuses.
+    assert.equal((await f.app.receipt(ai, other.taskId)).approvals[0].status, 'expired');
+  });
+
+  test(`${adapter}: C6 a negotiation step keeps an approved offer alive for the approval's 24 hours`, async t => {
+    const f = await setup(t, adapter);
+    const { ai } = await buyerAi(f);
+    const big = await f.quoted(ai, { amountMinor: 4000 });
+    const asked = await f.accept(ai, big.taskId, big.offerId, big.version);
+    await f.app.decideMandateApproval(f.principal, asked.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    await f.app.counterOffer(ai, big.taskId, big.offerId, { amountMinor: 3500, expectedVersion: await f.version(big.taskId) }, f.key());
+    assert.ok((await f.readTask(big.taskId)).offers[0].expiresAt >= (await f.approval(asked.approvalId)).expiresAt, 'a buyer counter keeps the extension');
+    const [row] = await f.app.negotiations(f.cleaner.runtime);
+    await f.app.respondToCounter(f.cleaner.runtime, big.taskId, big.offerId, { action: 'decline', round: row.round }, f.key());
+    assert.ok((await f.readTask(big.taskId)).offers[0].expiresAt >= (await f.approval(asked.approvalId)).expiresAt, 'a seller decline keeps it too');
+    f.advance(11 * 60000);
+    await f.heartbeat();
+    assert.equal((await f.acceptNow(ai, big.taskId, big.offerId)).status, 'hired', 'the approved price is still there after 10 minutes');
+  });
+
+  test(`${adapter}: C7 an approval is used even when the hire came back within the mandate`, async t => {
+    const f = await setup(t, adapter);
+    const { mandate, ai } = await buyerAi(f);
+    const big = await f.quoted(ai, { amountMinor: 4000 });
+    const asked = await f.accept(ai, big.taskId, big.offerId, big.version);
+    await f.app.decideMandateApproval(f.principal, asked.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    await f.app.updateMandate(f.principal, mandate.id, { perHireCapMinor: 5000, expectedVersion: mandate.version }, f.key());
+    const hired = await f.acceptNow(ai, big.taskId, big.offerId);
+    assert.equal(hired.status, 'hired');
+    assert.equal(hired.approvalId, asked.approvalId);
+    assert.equal((await f.approval(asked.approvalId)).status, 'used');
+    assert.equal((await f.holds(mandate.id))[0].approvalId, asked.approvalId);
+    assert.equal((await f.app.mandateApprovals(f.principal, { status: 'approved' })).length, 0, 'nothing lingers as approved');
+  });
+
+  test(`${adapter}: C8 a person's own hire on their AI's request is outside the mandate`, async t => {
+    const f = await setup(t, adapter);
+    const { mandate, ai } = await buyerAi(f, { totalMinor: 5000, perHireCapMinor: 2500 });
+    const job = await f.quoted(ai, { amountMinor: 6000 });
+    const hired = await f.app.acceptOffer(f.principal, job.taskId, { offerId: job.offerId, expectedVersion: job.version }, f.key());
+    assert.equal(hired.status, 'hired');
+    assert.equal(hired.hold.hiredBy, 'principal');
+    assert.deepEqual(await f.holds(mandate.id), [], 'nothing is filed under the mandate');
+    const view = await f.app.mandate(f.principal, mandate.id);
+    assert.deepEqual([view.usedMinor, view.remainingMinor], [0, 5000]);
+    assert.equal((await f.app.receipt(f.principal, job.taskId)).hold.hiredBy, 'principal');
+  });
+
+  test(`${adapter}: C9 the receipt ledger reads a hold's own transactions, however long the account's history`, async t => {
+    const f = await setup(t, adapter);
+    const { ai } = await buyerAi(f);
+    const job = await f.quoted(ai);
+    await f.accept(ai, job.taskId, job.offerId, job.version);
+    const delivered = await f.deliver(job.taskId);
+    await f.app.reviewDelivery(ai, job.taskId, 'accept-delivery', { expectedVersion: await f.version(job.taskId), submissionId: delivered.submissionId }, f.key());
+    // 1,001 older entries that sort before the hold's own (the old reader stopped at 1,000).
+    await f.repository.transaction('fixture-ledger', async repo => {
+      for (let i = 0; i < 1001; i++) {
+        const id = `grant:aaa-${String(i).padStart(5, '0')}:1`;
+        await repo.save('ledger-entry', { id, ownerId: f.principal.user.id, tenantId: id.slice(0, -2), status: 'principal', txId: id.slice(0, -2), account: 'x', amountMinor: 0, currency: 'USD', kind: 'principal', version: 1 });
+      }
+    });
+    const kinds = new Set((await f.app.receipt(f.principal, job.taskId)).ledger.map(entry => entry.txId.split(':')[0]));
+    assert.deepEqual([...kinds].sort(), ['hold', 'settle']);
+  });
+
+  // ---- Fix round 1 (docs/reviews/aha-qa.md) --------------------------------------
+  test(`${adapter}: Q3 Q4 Q11 the receipt says what was left after each job and who offered what; routine AI steps don't notify`, async t => {
+    const f = await setup(t, adapter);
+    const { mandate, ai } = await buyerAi(f);
+    const first = await f.quoted(ai, { amountMinor: 2200 });
+    await f.accept(ai, first.taskId, first.offerId, first.version);
+    const second = await f.quoted(ai, { amountMinor: 4000 });
+    const asked = await f.accept(ai, second.taskId, second.offerId, second.version);
+    // Q11: the person hears about the approval, not about the AI picking an offer.
+    const titles = (await f.app.notifications(f.principal)).items.filter(item => item.taskId === second.taskId).map(item => item.title);
+    assert.ok(titles.includes('Your AI is asking you to approve a hire'));
+    assert.ok(!titles.includes('An offer was selected') && !titles.includes('A new offer arrived'), titles.join(', '));
+    await f.app.decideMandateApproval(f.principal, asked.approvalId, { decision: 'approve', expectedVersion: 1 }, f.key());
+    await f.acceptNow(ai, second.taskId, second.offerId);
+    // Q3: $100 − $22 = $78 after the first job, whatever was spent since; $38 after the second.
+    const firstReceipt = await f.app.receipt(f.principal, first.taskId);
+    assert.equal(firstReceipt.mandate.remainingAfterThisJobMinor, 7800);
+    assert.equal(firstReceipt.mandate.remainingMinor, 3800, 'the mandate now');
+    assert.equal((await f.app.receipt(f.principal, second.taskId)).mandate.remainingAfterThisJobMinor, 3800);
+    // Q4: the offer row names the seller's agent and its price.
+    const offered = firstReceipt.timeline.find(item => item.type === 'offer.received');
+    assert.deepEqual([offered.agentName, offered.amountMinor, offered.offerId], ['CSV cleaner', 2200, first.offerId]);
+    assert.ok(firstReceipt.timeline.filter(item => item.offerId).every(item => item.agentName === 'CSV cleaner'));
+    assert.equal(mandate.totalMinor, 10000);
   });
 }

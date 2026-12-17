@@ -54,7 +54,7 @@ async function login({ origin, credentialsPath = defaultCredentialsPath(origin),
   const { resource, server } = await client.discover(`${origin}/mcp`);
   const listener = await client.loopbackListener();
   try {
-    const registered = await client.register(server, { redirectUri: listener.redirectUri, clientName: 'Claude Desktop (Relay stdio bridge)' });
+    const registered = await client.register(server, { redirectUri: listener.redirectUri, clientName: 'Relay local bridge for Claude Desktop' });
     const { verifier, challenge } = client.pkce();
     const state = randomBytes(16).toString('base64url');
     const url = client.authorizationUrl(server, { clientId: registered.client_id, redirectUri: listener.redirectUri, challenge, state, resource: resource.resource });
